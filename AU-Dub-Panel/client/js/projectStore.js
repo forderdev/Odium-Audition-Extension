@@ -1,7 +1,13 @@
 (function (global) {
   (global.__odiumAuthShards = global.__odiumAuthShards || []).push({ order: 10, shift: 9, u: [120, 109], p: [120, 131] });
 
-  var APP_VERSION = "1.4";
+  var APP_VERSION = "2.0";
+  var APP_NAME = "Odium Audition Plugin";
+  // Panel verisi session/paket kökünde bu gizli klasörde durur. Eski (v1.x) paketler
+  // ".audub" kullanır; onlar da okunabilir ve kendi klasörlerinde güncellenir.
+  var META_DIR = ".odium";
+  var LEGACY_META_DIR = ".audub";
+  var META_DIR_NAMES = [META_DIR, LEGACY_META_DIR];
   var AUDIO_EXTENSIONS = ["wav", "wave", "bwf", "mp3", "ogg", "oga", "flac", "aif", "aiff", "aifc", "m4a", "aac", "w64"];
 
   var EXPORT_PRESETS = {
@@ -736,7 +742,7 @@
 
     return {
       schemaVersion: 2,
-      app: "AU Dub Panel",
+      app: APP_NAME,
       appVersion: APP_VERSION,
       projectId: uid("project"),
       projectName: options.projectName || "Game_Dub_Project",
@@ -749,7 +755,7 @@
         takes: "Audio/Takes",
         mix: "Audio/Mix",
         exports: "Audio/Exports",
-        metadata: ".audub"
+        metadata: META_DIR
       },
       exportPreset: createExportPreset(options.exportPresetId),
       availableExportPresets: getAllExportPresets(),
@@ -768,17 +774,29 @@
   }
 
 
-  function ensureProjectFolders(rootPath, modules) {
-    var dirs = [".audub", "Audio", "Audio/Original", "Audio/Takes", "Audio/Mix", "Audio/Exports"];
-    for (var i = 0; i < dirs.length; i++) {
-      var dirPath = modules.path.join(rootPath, dirs[i]);
-      try {
-        if (!modules.fs.existsSync(dirPath)) modules.fs.mkdirSync(dirPath, { recursive: true });
-      } catch (e) {
-        var code = e && e.code ? " [" + e.code + "]" : "";
-        throw new Error("Proje klasörüne yazılamıyor" + code + ": " + dirPath + ". Paketi ZIP içinden çalıştırmayın; tamamen çıkarıp yazılabilir bir klasöre taşıyın.");
-      }
+  function metaDirName(project) {
+    var name = project && project.folders && project.folders.metadata;
+    return (name && META_DIR_NAMES.indexOf(String(name).toLowerCase()) >= 0) ? String(name) : LEGACY_META_DIR;
+  }
+
+  function ensureDirSync(dirPath, modules) {
+    try {
+      if (!modules.fs.existsSync(dirPath)) modules.fs.mkdirSync(dirPath, { recursive: true });
+    } catch (e) {
+      var code = e && e.code ? " [" + e.code + "]" : "";
+      throw new Error("Klasöre yazılamıyor" + code + ": " + normalizeSlashes(dirPath) + ". Paketi ZIP içinden çalıştırmayın; tamamen çıkarıp yazılabilir bir klasöre taşıyın.");
     }
+    return dirPath;
+  }
+
+  // Projenin gizli veri klasörü (.odium ya da eski .audub); yoksa oluşturur.
+  function metaDirPath(project, modules) {
+    return ensureDirSync(modules.path.join(project.projectRootPath, metaDirName(project)), modules);
+  }
+
+  function ensureProjectFolders(rootPath, modules, metaName) {
+    var dirs = [metaName || LEGACY_META_DIR, "Audio", "Audio/Original", "Audio/Takes", "Audio/Mix", "Audio/Exports"];
+    for (var i = 0; i < dirs.length; i++) ensureDirSync(modules.path.join(rootPath, dirs[i]), modules);
   }
 
   // Bir yol, verilen kökün altında mı? (Paket taşındığında gönderenin yolları dışarıda kalır.)
@@ -869,7 +887,7 @@
   function projectEnvelope(lines, options, projectRootPath, gapSeconds) {
     return {
       schemaVersion: 2,
-      app: "AU Dub Panel",
+      app: APP_NAME,
       appVersion: APP_VERSION,
       projectId: uid("project"),
       projectName: options.projectName || "Game_Dub_Project",
@@ -877,7 +895,7 @@
       updatedAt: new Date().toISOString(),
       gapSeconds: gapSeconds,
       projectRootPath: projectRootPath,
-      folders: { original: "Audio/Original", takes: "Audio/Takes", mix: "Audio/Mix", exports: "Audio/Exports", metadata: ".audub" },
+      folders: { original: "Audio/Original", takes: "Audio/Takes", mix: "Audio/Mix", exports: "Audio/Exports", metadata: META_DIR },
       exportPreset: createExportPreset(options.exportPresetId),
       availableExportPresets: getAllExportPresets(),
       exportPolicy: {
@@ -892,25 +910,38 @@
 
   // CEP native dialog ile seçilen KLASÖRDEN proje üretir (HTML file input yerine).
   // Eski davranışla uyumlu: projectRootPath = seçilen klasörün ÜST klasörü; relative = klasörAdı/dosya.
+  // options.projectRootPath verilirse proje verisi oraya yazılır (v2: seslendirmenin
+  // session klasörü). Verilmezse eski davranış: seçilen klasörün üst klasörü.
+  // Süreler önce dosya başlığından (WAV/RF64/AIFF) anında, olmazsa ffmpeg/WebAudio ile okunur.
   async function buildProjectFromFolder(folderPath, options, onProgress) {
+    options = options || {};
     var modules = getNodeModules();
     if (!modules) throw new Error("Node.js erişimi yok (CEP --enable-nodejs).");
     if (!folderPath) throw new Error("Klasör seçilmedi.");
     var rootDir = String(folderPath).replace(/[\\/]+$/, "");
+    if (!modules.fs.existsSync(rootDir)) throw new Error("Klasör bulunamadı: " + normalizeSlashes(rootDir));
     var folderName = modules.path.basename(rootDir);
-    var projectRoot = modules.path.dirname(rootDir);
+    var projectRoot = options.projectRootPath ? String(options.projectRootPath) : modules.path.dirname(rootDir);
 
     var found = walkAudioFiles(rootDir, modules, []);
     found.sort(compareByFileName);
-    if (!found.length) throw new Error("Seçilen klasörde ses dosyası bulunamadı: " + rootDir);
+    if (!found.length) throw new Error("Seçilen klasörde ses dosyası bulunamadı: " + normalizeSlashes(rootDir));
+
+    var readCount = 0;
+    var durations = await mapWithConcurrency(found, 6, function (f) {
+      return readAudioDuration(f.path, modules, options.ffmpegPath).then(function (d) {
+        readCount++;
+        if (onProgress) onProgress("Süre okunuyor: " + f.name + " (" + readCount + "/" + found.length + ")", readCount, found.length);
+        return d;
+      });
+    });
 
     var gapSeconds = Number(options.gapSeconds || 6);
     var cursor = 0;
     var lines = [];
     for (var i = 0; i < found.length; i++) {
       var f = found[i];
-      if (onProgress) onProgress("Süre okunuyor: " + f.name + " (" + (i + 1) + "/" + found.length + ")");
-      var duration = await readDurationFromPath(f.path, modules);
+      var duration = durations[i];
       var start = Number(cursor.toFixed(3));
       var end = duration !== null ? Number((start + duration).toFixed(3)) : null;
       var rel = folderName + "/" + normalizeSlashes(modules.path.relative(rootDir, f.path));
@@ -1040,6 +1071,19 @@
     return projectEnvelope(lines, options, rootDir, gapSeconds);
   }
 
+  // Bir kaydın hangi orijinal slotuna ait olduğunu bulur (starts: artan orijinal başlangıçları).
+  // Kayıt orijinalden biraz önce başlamış olabilir: her sınır, iki orijinal arası mesafenin
+  // %25'i kadar (en çok 1 sn) geriye çekilir. İlk slottan önce başlayan kayıt ilk slota aittir.
+  function slotIndexForStart(starts, t) {
+    var owner = 0;
+    for (var k = 1; k < starts.length; k++) {
+      var tol = Math.min(1.0, Math.max(0, (starts[k] - starts[k - 1]) * 0.25));
+      if (t >= starts[k] - tol) owner = k;
+      else break;
+    }
+    return owner;
+  }
+
   // project.json YOKKEN, mixçi tarafı: track 1 = orijinaller (isimli), track 2 = kayıtlar.
   // Her orijinalin altındaki (pozisyon olarak) track 2 kayıtları o repliğe ait kabul edilir.
   // Delete-silence ile bir replik 3 parçaya bölünmüşse, o parçalar segment olarak saklanır ve
@@ -1061,16 +1105,16 @@
     var matchedRecordings = 0;
     var multiCount = 0;
     var lineIdx = 0;
+    var origStarts = origs.map(function (c) { return c.startSeconds; });
+    var bySlot = {};
+    for (var j = 0; j < recs.length; j++) {
+      var slot = slotIndexForStart(origStarts, recs[j].startSeconds);
+      (bySlot[slot] = bySlot[slot] || []).push(recs[j]);
+    }
     for (var i = 0; i < origs.length; i++) {
       var o = origs[i];
-      var regionStart = o.startSeconds - 0.0005;
-      var regionEnd = (i + 1 < origs.length) ? (origs[i + 1].startSeconds - 0.0005) : Infinity;
-      // Bu orijinalin altındaki (başlangıcı bu bölgede olan) kayıt parçaları.
-      var group = [];
-      for (var j = 0; j < recs.length; j++) {
-        var rs = recs[j].startSeconds;
-        if (rs >= regionStart && rs < regionEnd) group.push(recs[j]);
-      }
+      // Bu orijinalin altındaki (slotuna düşen) kayıt parçaları.
+      var group = bySlot[i] || [];
       if (!group.length) { warnings.push("Kaydı yok: " + (o.name || ("orijinal " + (i + 1)))); continue; }
 
       group.sort(function (a, b) { return a.startSeconds - b.startSeconds; });
@@ -1161,9 +1205,11 @@
     // Paket taşındığında JSON içindeki mutlak kök eski bilgisayarı gösterir. Seçilen
     // .audub/project.json konumunu tek kaynak kabul edip tüm yeni çıktıları buraya yaz.
     var metadataDir = modules.path.dirname(resolvedFilePath);
-    var loadedRoot = modules.path.basename(metadataDir).toLowerCase() === ".audub"
-      ? modules.path.dirname(metadataDir)
-      : metadataDir;
+    var metaName = modules.path.basename(metadataDir);
+    var isMetaDir = META_DIR_NAMES.indexOf(metaName.toLowerCase()) >= 0;
+    var loadedRoot = isMetaDir ? modules.path.dirname(metadataDir) : metadataDir;
+    if (!project.folders) project.folders = {};
+    project.folders.metadata = isMetaDir ? metaName : LEGACY_META_DIR;
     project.loadedFromPath = normalizeSlashes(resolvedFilePath);
     project.projectRootPath = normalizeSlashes(loadedRoot);
     project.packageRootPath = normalizeSlashes(loadedRoot);
@@ -1448,7 +1494,7 @@
     modules.fs.writeFileSync(presetPath, JSON.stringify({ activePreset: packaged.exportPreset, presets: getAllExportPresets() }, null, 2), "utf8");
 
     var readme = [];
-    readme.push("AU Dub Panel Paylaşım Paketi");
+    readme.push("Odium Audition Plugin Paylaşım Paketi");
     readme.push("================================");
     readme.push("");
     readme.push("Bu klasörü ekip arkadaşına komple gönderin.");
@@ -2383,14 +2429,14 @@
       if (!modules) { resolve(null); return; }
       // Sonucu UTF-8 ile geçici dosyaya yaz, Node UTF-8 okusun (Türkçe karakter korunur).
       var tmpDir = (os && os.tmpdir) ? os.tmpdir() : modules.path.dirname(String(initial || "."));
-      var tmpFile = modules.path.join(tmpDir, "audub_pick_" + Date.now() + "_" + Math.floor(Math.random() * 1e6) + ".txt");
+      var tmpFile = modules.path.join(tmpDir, "odium_pick_" + Date.now() + "_" + Math.floor(Math.random() * 1e6) + ".txt");
       function q(s) { return "'" + String(s || "").replace(/'/g, "''") + "'"; }
       var script =
         "Add-Type -AssemblyName System.Windows.Forms | Out-Null; " +
         "$d = New-Object System.Windows.Forms.OpenFileDialog; " +
         "$d.Title = " + q(title || "Klasör seç") + "; " +
         "$d.CheckFileExists = $false; $d.CheckPathExists = $true; $d.ValidateNames = $false; " +
-        "$d.FileName = 'Bu klasoru sec'; $d.Filter = 'Klasor|*.audub_pick'; " +
+        "$d.FileName = 'Bu klasoru sec'; $d.Filter = 'Klasor|*.odium_pick'; " +
         (initial ? ("try { $d.InitialDirectory = " + q(initial) + " } catch {}; ") : "") +
         "if ($d.ShowDialog() -eq 'OK') { [System.IO.File]::WriteAllText(" + q(tmpFile) + ", [System.IO.Path]::GetDirectoryName($d.FileName), (New-Object System.Text.UTF8Encoding($false))) }";
       var child;
@@ -2420,7 +2466,7 @@
       try { os = req("os"); } catch (e) { os = null; }
       if (!modules) { resolve(null); return; }
       var tmpDir = (os && os.tmpdir) ? os.tmpdir() : modules.path.dirname(String(initial || "."));
-      var tmpFile = modules.path.join(tmpDir, "audub_pickfile_" + Date.now() + "_" + Math.floor(Math.random() * 1e6) + ".txt");
+      var tmpFile = modules.path.join(tmpDir, "odium_pickfile_" + Date.now() + "_" + Math.floor(Math.random() * 1e6) + ".txt");
       function q(s) { return "'" + String(s || "").replace(/'/g, "''") + "'"; }
       var script =
         "Add-Type -AssemblyName System.Windows.Forms | Out-Null; " +
@@ -2456,6 +2502,16 @@
     } catch (e) { return false; }
   }
 
+  // Dosyayı Gezgin'de seçili olarak gösterir (örn. mixçiye gönderilecek zip).
+  function revealFile(filePath) {
+    try {
+      var cp = getChildProcessModule();
+      var winPath = String(filePath).replace(/\//g, "\\");
+      cp.spawn("explorer.exe", ["/select,\"" + winPath + "\""], { windowsHide: false, detached: true, windowsVerbatimArguments: true });
+      return true;
+    } catch (e) { return false; }
+  }
+
   function saveProject(project) {
     var modules = getNodeModules();
     if (!modules) {
@@ -2465,8 +2521,9 @@
       throw new Error("Proje kök yolu bulunamadı. Klasör seçiminin CEP içinde gerçek path verdiğinden emin olun.");
     }
 
-    ensureProjectFolders(project.projectRootPath, modules);
-    var metadataDir = modules.path.join(project.projectRootPath, ".audub");
+    // Sadece gizli veri klasörü oluşturulur; Audio/* klasörleri ihtiyaç anında açılır
+    // (seslendirmenin session klasörü boş klasörlerle kirlenmesin).
+    var metadataDir = metaDirPath(project, modules);
 
     project.updatedAt = new Date().toISOString();
     var jsonPath = modules.path.join(metadataDir, "project.json");
@@ -2478,6 +2535,16 @@
     return normalizeSlashes(jsonPath);
   }
 
+
+  // Repliğin kesim sınırını taşıyan take: seçili take sınır taşıyorsa o, değilse (ör. eski
+  // bir bölmenin parçası seçiliyse) sınırı olan en son take. Yeniden bölmeyi mümkün kılar.
+  function boundsTakeForLine(line) {
+    var sel = getSelectedTake(line);
+    if (takeHasMixBounds(sel)) return sel;
+    var takes = (line && line.takes) || [];
+    for (var i = takes.length - 1; i >= 0; i--) if (takeHasMixBounds(takes[i])) return takes[i];
+    return null;
+  }
 
   function getSelectedTake(line) {
     if (!line || !line.takes || !line.takes.length || !line.selectedTakeId) return null;
@@ -2531,7 +2598,7 @@
     var fileName = safeFileName(file.name || (line.lineId + "_take.wav"));
 
     if (modules && project.projectRootPath && sourcePath && modules.fs.existsSync(sourcePath)) {
-      ensureProjectFolders(project.projectRootPath, modules);
+      ensureProjectFolders(project.projectRootPath, modules, metaDirName(project));
       var takeDir = modules.path.join(project.projectRootPath, "Audio", "Takes");
       var destBase = baseNameNoExt(line.originalName || line.lineId) + "__" + baseNameNoExt(fileName) + extWithDot(fileName);
       var used = {};
@@ -2631,8 +2698,8 @@
     var modules = getNodeModules();
     if (!modules) throw new Error("Node.js dosya yazma erişimi yok. Take raporu için CEP içinde Node açık olmalı.");
     if (!project || !project.projectRootPath) throw new Error("Proje kök yolu bulunamadı.");
-    ensureProjectFolders(project.projectRootPath, modules);
-    var metadataDir = modules.path.join(project.projectRootPath, ".audub");
+    ensureProjectFolders(project.projectRootPath, modules, metaDirName(project));
+    var metadataDir = metaDirPath(project, modules);
     var report = buildTakeReportRows(project);
     var headers = ["index","lineId","originalName","originalDuration","selectedTakeId","takeFileName","takeOriginalName","takeDuration","takeLongerThanOriginal","takeRelativePath","takeResolvedPath","takeFileExists","exportName","status","issue"];
     var csv = [headers.join(",")];
@@ -2645,7 +2712,7 @@
     modules.fs.writeFileSync(csvPath, csv.join("\r\n"), "utf8");
     modules.fs.writeFileSync(jsonPath, JSON.stringify({
       schemaVersion: 1,
-      app: "AU Dub Panel",
+      app: APP_NAME,
       appVersion: APP_VERSION,
       projectId: project.projectId,
       projectName: project.projectName,
@@ -2831,8 +2898,8 @@
     if (!project || !project.lines) throw new Error("Export plan için geçerli proje yok.");
     if (!project.projectRootPath) throw new Error("Proje kök yolu bulunamadı.");
 
-    ensureProjectFolders(project.projectRootPath, modules);
-    var metadataDir = modules.path.join(project.projectRootPath, ".audub");
+    ensureProjectFolders(project.projectRootPath, modules, metaDirName(project));
+    var metadataDir = metaDirPath(project, modules);
     var preset = project.exportPreset || createExportPreset("game_wav_48k_24_mono");
     var items = createExportItems(project);
     var takeCount = 0;
@@ -2843,7 +2910,7 @@
     }
     var plan = {
       schemaVersion: 1,
-      app: "AU Dub Panel",
+      app: APP_NAME,
       appVersion: APP_VERSION,
       projectId: project.projectId,
       projectName: project.projectName,
@@ -2882,7 +2949,7 @@
     if (!project || !project.lines) throw new Error("Mix map için geçerli proje yok.");
     if (!project.projectRootPath) throw new Error("Proje kök yolu bulunamadı.");
 
-    ensureProjectFolders(project.projectRootPath, modules);
+    ensureProjectFolders(project.projectRootPath, modules, metaDirName(project));
     var segments = [];
     var gap = Number(project.gapSeconds || 0);
     var cursor = 0;
@@ -2914,7 +2981,7 @@
     var mixMap = {
       mixMapId: uid("mixmap"),
       schemaVersion: 1,
-      app: "AU Dub Panel",
+      app: APP_NAME,
       appVersion: APP_VERSION,
       projectId: project.projectId,
       projectName: project.projectName,
@@ -2926,7 +2993,7 @@
       segments: segments
     };
 
-    var metadataDir = modules.path.join(project.projectRootPath, ".audub");
+    var metadataDir = metaDirPath(project, modules);
     var mapPath = modules.path.join(metadataDir, "mix-map.json");
     modules.fs.writeFileSync(mapPath, JSON.stringify(mixMap, null, 2), "utf8");
     if (!project.mixMaps) project.mixMaps = [];
@@ -3013,11 +3080,11 @@
     if (!project || !project.lines) throw new Error("Script oluşturmak için geçerli proje yok.");
     if (!project.projectRootPath) throw new Error("Proje kök yolu bulunamadı.");
 
-    ensureProjectFolders(project.projectRootPath, modules);
+    ensureProjectFolders(project.projectRootPath, modules, metaDirName(project));
     var planResult = createExportPlan(project);
     var preset = project.exportPreset || createExportPreset("game_wav_48k_24_mono");
     var items = createExportItems(project);
-    var metadataDir = modules.path.join(project.projectRootPath, ".audub");
+    var metadataDir = metaDirPath(project, modules);
     // Kullanıcı özel çıkış klasörü seçtiyse onu kullan, yoksa proje/Audio/Exports.
     var exportDir = (project.exportOutputDir && String(project.exportOutputDir).trim())
       ? String(project.exportOutputDir)
@@ -3028,7 +3095,7 @@
     var args = ffmpegArgsForPreset(preset);
 
     var lines = [];
-    lines.push("# AU Dub Panel FFmpeg Export Script");
+    lines.push("# Odium Audition Plugin FFmpeg Export Script");
     lines.push("# Generated: " + new Date().toISOString());
     lines.push("# Preset: " + (preset.name || preset.id));
     lines.push("$ErrorActionPreference = 'Continue'");
@@ -3039,7 +3106,7 @@
     lines.push("$exportDir = " + psQuote(exportDir));
     lines.push("$logPath = " + psQuote(logPath));
     lines.push("New-Item -ItemType Directory -Force -Path $exportDir | Out-Null");
-    lines.push("Set-Content -LiteralPath $logPath -Encoding UTF8 -Value ('AU Dub Panel FFmpeg Export Log - ' + (Get-Date -Format o))");
+    lines.push("Set-Content -LiteralPath $logPath -Encoding UTF8 -Value ('Odium Audition Plugin FFmpeg Export Log - ' + (Get-Date -Format o))");
     lines.push("function AUWrite($msg) { Write-Host $msg; Add-Content -LiteralPath $logPath -Encoding UTF8 -Value $msg }");
     lines.push("function AUWarn($msg) { Write-Warning $msg; Add-Content -LiteralPath $logPath -Encoding UTF8 -Value ('WARNING: ' + $msg) }");
     lines.push("if (!(Get-Command $ffmpeg -ErrorAction SilentlyContinue)) { AUWarn " + psQuote("FFmpeg bulunamadi. ffmpeg.exe PATH icinde degil. ffmpeg.org paketini kurup PATH'e ekleyin veya .bat dosyasini FFmpeg olan makinede calistirin.") + "; exit 10 }");
@@ -3136,8 +3203,8 @@
     if (!project || !project.lines) throw new Error("Doğrulama için geçerli proje yok.");
     if (!project.projectRootPath) throw new Error("Proje kök yolu bulunamadı.");
 
-    ensureProjectFolders(project.projectRootPath, modules);
-    var metadataDir = modules.path.join(project.projectRootPath, ".audub");
+    ensureProjectFolders(project.projectRootPath, modules, metaDirName(project));
+    var metadataDir = metaDirPath(project, modules);
     var exportDir = modules.path.join(project.projectRootPath, "Audio", "Exports");
     var items = createExportItems(project);
     var rows = [];
@@ -3195,7 +3262,7 @@
 
     var report = {
       schemaVersion: 1,
-      app: "AU Dub Panel",
+      app: APP_NAME,
       appVersion: APP_VERSION,
       projectId: project.projectId,
       projectName: project.projectName,
@@ -3267,7 +3334,7 @@
     if (!file) throw new Error("Mix dosyası seçilmedi.");
     var sourcePath = file.path || null;
     if (!sourcePath || !modules.fs.existsSync(sourcePath)) throw new Error("Seçilen mix dosyasının gerçek yolu bulunamadı. CEP içinde dosya path erişimi yok olabilir.");
-    ensureProjectFolders(project.projectRootPath, modules);
+    ensureProjectFolders(project.projectRootPath, modules, metaDirName(project));
     var mixDir = modules.path.join(project.projectRootPath, "Audio", "Mix");
     var cleanName = safeFileName(file.name || "final_mix.wav");
     var used = {};
@@ -3294,7 +3361,7 @@
     if (line.originalRelativePath) {
       if (project.projectRootPath) cands.push(modules.path.join(project.projectRootPath, line.originalRelativePath));
       if (project.loadedFromPath) {
-        // .audub/project.json -> paket kökü iki klasör üstte
+        // .odium/project.json (ya da eski .audub) -> paket kökü iki klasör üstte
         var pkgRoot = modules.path.dirname(modules.path.dirname(project.loadedFromPath));
         cands.push(modules.path.join(pkgRoot, line.originalRelativePath));
       }
@@ -3316,7 +3383,7 @@
     var levelMatchOn = project.levelMatchOriginal !== false;
     for (var i = 0; i < project.lines.length; i++) {
       var line = project.lines[i];
-      var take = getSelectedTake(line);
+      var take = boundsTakeForLine(line) || getSelectedTake(line);
       var src = getLineSourceForExport(line);
       var dur, start, end;
       // Canlı kayıt eşlemesinde take, Audition timeline'daki GERÇEK pozisyonu (mixStart/mixEnd)
@@ -3364,13 +3431,13 @@
     if (!project || !project.lines) throw new Error("Mix split plan için geçerli proje yok.");
     if (!project.projectRootPath) throw new Error("Proje kök yolu bulunamadı.");
 
-    ensureProjectFolders(project.projectRootPath, modules);
-    var metadataDir = modules.path.join(project.projectRootPath, ".audub");
+    ensureProjectFolders(project.projectRootPath, modules, metaDirName(project));
+    var metadataDir = metaDirPath(project, modules);
     var mixInfo = copyMixFileIntoProject(project, mixFile, modules);
     var items = createMixSplitItems(project, mixInfo);
     var plan = {
       schemaVersion: 1,
-      app: "AU Dub Panel",
+      app: APP_NAME,
       appVersion: APP_VERSION,
       projectId: project.projectId,
       projectName: project.projectName,
@@ -3422,9 +3489,9 @@
     if (!project || !project.lines) throw new Error("Script oluşturmak için geçerli proje yok.");
     if (!project.projectRootPath) throw new Error("Proje kök yolu bulunamadı.");
 
-    ensureProjectFolders(project.projectRootPath, modules);
+    ensureProjectFolders(project.projectRootPath, modules, metaDirName(project));
     var planResult = createMixSplitPlan(project, mixFile);
-    var metadataDir = modules.path.join(project.projectRootPath, ".audub");
+    var metadataDir = metaDirPath(project, modules);
     var outputDir = modules.path.join(project.projectRootPath, "Audio", "Takes");
     var ps1Path = modules.path.join(metadataDir, "run-split-mix-ffmpeg.ps1");
     var batPath = modules.path.join(metadataDir, "run-split-mix-ffmpeg.bat");
@@ -3433,7 +3500,7 @@
     var items = planResult.items;
 
     var lines = [];
-    lines.push("# AU Dub Panel FFmpeg Mix Split Script");
+    lines.push("# Odium Audition Plugin FFmpeg Mix Split Script");
     lines.push("# Generated: " + new Date().toISOString());
     lines.push("$ErrorActionPreference = 'Continue'");
     lines.push("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8");
@@ -3444,7 +3511,7 @@
     lines.push("$outputDir = " + psQuote(outputDir));
     lines.push("$logPath = " + psQuote(logPath));
     lines.push("New-Item -ItemType Directory -Force -Path $outputDir | Out-Null");
-    lines.push("Set-Content -LiteralPath $logPath -Encoding UTF8 -Value ('AU Dub Panel FFmpeg Mix Split Log - ' + (Get-Date -Format o))");
+    lines.push("Set-Content -LiteralPath $logPath -Encoding UTF8 -Value ('Odium Audition Plugin FFmpeg Mix Split Log - ' + (Get-Date -Format o))");
     lines.push("function AUWrite($msg) { Write-Host $msg; Add-Content -LiteralPath $logPath -Encoding UTF8 -Value $msg }");
     lines.push("function AUWarn($msg) { Write-Warning $msg; Add-Content -LiteralPath $logPath -Encoding UTF8 -Value ('WARNING: ' + $msg) }");
     // Sayilari her zaman nokta ondalikla yaz (TR yerelde virgul ffmpeg'i bozar).
@@ -3579,8 +3646,8 @@
     if (!project || !project.lines) throw new Error("Doğrulama için geçerli proje yok.");
     if (!project.lastMixSplitPlan || !project.lastMixSplitPlan.items) throw new Error("Mix split plan yok. Önce Mix Ayırma Script Oluştur deyin.");
 
-    ensureProjectFolders(project.projectRootPath, modules);
-    var metadataDir = modules.path.join(project.projectRootPath, ".audub");
+    ensureProjectFolders(project.projectRootPath, modules, metaDirName(project));
+    var metadataDir = metaDirPath(project, modules);
     var details = [];
     var expected = project.lastMixSplitPlan.items.length;
     var present = 0, missing = 0, empty = 0, attachedTakes = 0;
@@ -3604,7 +3671,8 @@
           if (!line.takes) line.takes = [];
           var filtered = [];
           for (var t = 0; t < line.takes.length; t++) {
-            if (!(line.takes[t].sourceKind === "mix_split" && line.takes[t].mixSplitId === splitId)) filtered.push(line.takes[t]);
+            // Önceki bölmelerin parçaları atılır; kesim sınırını taşıyan canlı kayıt kalır.
+            if (line.takes[t].sourceKind !== "mix_split") filtered.push(line.takes[t]);
           }
           line.takes = filtered;
           for (var u = 0; u < line.takes.length; u++) line.takes[u].isSelected = false;
@@ -3621,6 +3689,8 @@
             recordEnd: typeof line.timelineStart === "number" ? Number((line.timelineStart + actualDuration).toFixed(3)) : actualDuration,
             linkedAt: new Date().toISOString(),
             matchMode: "mix_split_map",
+            mixStart: it.mixStart,
+            mixEnd: it.mixEnd,
             sourceKind: "mix_split",
             mixSplitId: splitId,
             sourceMixFile: project.lastMixSplitPlan.mixFileRelativePath,
@@ -3657,7 +3727,7 @@
     }
     var report = {
       schemaVersion: 1,
-      app: "AU Dub Panel",
+      app: APP_NAME,
       appVersion: APP_VERSION,
       projectId: project.projectId,
       projectName: project.projectName,
@@ -3766,8 +3836,8 @@
     if (!project || !project.lines) throw new Error("Take toparlama için geçerli proje yok.");
     if (!project.projectRootPath) throw new Error("Proje kök yolu bulunamadı.");
 
-    ensureProjectFolders(project.projectRootPath, modules);
-    var metadataDir = modules.path.join(project.projectRootPath, ".audub");
+    ensureProjectFolders(project.projectRootPath, modules, metaDirName(project));
+    var metadataDir = metaDirPath(project, modules);
     var takeDir = modules.path.join(project.projectRootPath, "Audio", "Takes");
     var files = walkAudioFiles(takeDir, modules, []);
     var attached = 0, found = 0, missing = 0;
@@ -3827,7 +3897,7 @@
     }
     var report = {
       schemaVersion: 1,
-      app: "AU Dub Panel",
+      app: APP_NAME,
       appVersion: APP_VERSION,
       projectId: project.projectId,
       projectName: project.projectName,
@@ -3858,8 +3928,8 @@
     if (!project || !project.lines) throw new Error("Sağlık kontrolü için geçerli proje yok.");
     if (!project.projectRootPath) throw new Error("Proje kök yolu bulunamadı.");
 
-    ensureProjectFolders(project.projectRootPath, modules);
-    var metadataDir = modules.path.join(project.projectRootPath, ".audub");
+    ensureProjectFolders(project.projectRootPath, modules, metaDirName(project));
+    var metadataDir = metaDirPath(project, modules);
     var details = [];
     var warnings = [];
     var lineCount = project.lines.length;
@@ -3933,7 +4003,7 @@
 
     var report = {
       schemaVersion: 1,
-      app: "AU Dub Panel",
+      app: APP_NAME,
       appVersion: APP_VERSION,
       projectId: project.projectId,
       projectName: project.projectName,
@@ -4048,7 +4118,7 @@
     var ready = modules.fs.existsSync(readmePath) && health.readyForDelivery && audioOriginalCount >= health.lineCount && audioTakeCount >= health.selectedTakeCount;
     var report = {
       schemaVersion: 1,
-      app: "AU Dub Panel",
+      app: APP_NAME,
       appVersion: APP_VERSION,
       checkedAt: new Date().toISOString(),
       packageRoot: normalizeSlashes(packageRoot),
@@ -4326,7 +4396,8 @@
     }
     clips.sort(function (a, b) { return a.startSeconds - b.startSeconds; });
 
-    // Panelin track 1'e dizdiği orijinallerin slot başlangıçlarını (pozisyon eşlemesi için) hesapla.
+    // Orijinallerin timeline başlangıcı: önce canlı session'daki ORIGINAL_REF clip'i (clip adı =
+    // orijinal dosya adı; kullanıcı taşımış olabilir), yoksa panelin dizdiği planlanan konum.
     var gap = Number(project.gapSeconds || 0);
     var origStartByLine = {};
     try {
@@ -4336,28 +4407,64 @@
         if (pc.type === "original") origStartByLine[pc.lineId] = pc.start;
       }
     } catch (ePlan) {}
+    var liveOrig = {};
+    var origClips = (options && options.originalClips) || [];
+    for (var oc = 0; oc < origClips.length; oc++) {
+      if (origClips[oc] && typeof origClips[oc].startSeconds === "number") liveOrig[baseNameNoExt(String(origClips[oc].name || "")).toLowerCase()] = origClips[oc].startSeconds;
+    }
+    function lineStart(line) {
+      var key = baseNameNoExt(String(line.originalName || "")).toLowerCase();
+      if (typeof liveOrig[key] === "number") return liveOrig[key];
+      if (typeof origStartByLine[line.lineId] === "number") return origStartByLine[line.lineId];
+      return typeof line.timelineStart === "number" ? line.timelineStart : 0;
+    }
+
+    // Konum eşlemesi (bölge): her kayıt, başladığı orijinal slotuna aittir
+    // [orijinal_i - tolerans, orijinal_i+1 - tolerans). Kaydı olmayan replik boş kalır;
+    // sonraki kayıtlar kaymaz. Bir slotta birden çok parça varsa (delete silence) tek
+    // bölge olarak birleştirilir.
+    var groups = {};
+    if (mode !== "order" && project.lines.length) {
+      var ordered = project.lines.map(function (ln) { return { lineId: ln.lineId, start: lineStart(ln) }; })
+        .sort(function (a, b) { return a.start - b.start; });
+      var orderedStarts = ordered.map(function (o) { return o.start; });
+      for (var ci = 0; ci < clips.length; ci++) {
+        var owner = ordered[slotIndexForStart(orderedStarts, clips[ci].startSeconds)].lineId;
+        (groups[owner] = groups[owner] || []).push(clips[ci]);
+      }
+    }
 
     var attached = 0;
     var warnings = [];
+    var merged = [];
     var usedClip = {};
+    var usedCount = 0;
     for (var i = 0; i < project.lines.length; i++) {
       var line = project.lines[i];
+      // Yeniden eşlemede eski canlı eşleme silinir (kaydı silinen replik "eşli" kalmasın).
+      if (line.takes && line.takes.length) {
+        line.takes = line.takes.filter(function (tk) { return tk.sourceKind !== "live_recording"; });
+        if (!getSelectedTake(line)) line.selectedTakeId = null;
+      }
       var clip = null;
+      var segments = null;
       if (mode === "order") {
         if (!usedClip[i] && clips[i]) { clip = clips[i]; usedClip[i] = true; }
-      } else {
-        var target = typeof origStartByLine[line.lineId] === "number"
-          ? origStartByLine[line.lineId]
-          : (typeof line.timelineStart === "number" ? line.timelineStart : 0);
-        var best = -1, bestDiff = Infinity;
-        for (var c = 0; c < clips.length; c++) {
-          if (usedClip[c]) continue;
-          var diff = Math.abs(clips[c].startSeconds - target);
-          if (diff < bestDiff) { bestDiff = diff; best = c; }
+      } else if (groups[line.lineId] && groups[line.lineId].length) {
+        var g = groups[line.lineId];
+        var gStart = g[0].startSeconds, gEnd = g[0].startSeconds + g[0].durationSeconds;
+        segments = [];
+        for (var gi = 0; gi < g.length; gi++) {
+          if (g[gi].startSeconds < gStart) gStart = g[gi].startSeconds;
+          if (g[gi].startSeconds + g[gi].durationSeconds > gEnd) gEnd = g[gi].startSeconds + g[gi].durationSeconds;
+          segments.push({ start: Number(g[gi].startSeconds.toFixed(3)), dur: Number(g[gi].durationSeconds.toFixed(3)) });
         }
-        if (best >= 0) { clip = clips[best]; usedClip[best] = true; }
+        clip = { name: g[0].name, startSeconds: gStart, durationSeconds: gEnd - gStart, filePath: g[0].filePath };
+        if (g.length > 1) merged.push((line.originalName || line.lineId) + " (" + g.length + " parça)");
+        else segments = null;
       }
       if (!clip) { warnings.push("Eşleşecek kayıt bulunamadı: " + (line.originalName || line.lineId)); continue; }
+      usedCount += segments ? segments.length : 1;
 
       var startS = clip.startSeconds;
       var durS = clip.durationSeconds;
@@ -4384,6 +4491,7 @@
         preserveRecordedTail: true,
         notes: "Audition track 2'den canlı kayıt eşlendi. Gerçek timeline pozisyonu mixStart/mixEnd; mixdown bu sınırlarla kesilecek. Take orijinalden uzun olabilir, kırpılmaz."
       };
+      if (segments) { take.segments = segments; take.clipCount = segments.length; }
       line.takes.push(take);
       line.selectedTakeId = take.takeId;
       attached++;
@@ -4396,7 +4504,8 @@
       totalLines: project.lines.length,
       clipCount: clips.length,
       unmatched: project.lines.length - attached,
-      extraClips: Math.max(0, clips.length - attached),
+      extraClips: Math.max(0, clips.length - usedCount),
+      merged: merged,
       mode: mode,
       warnings: warnings
     };
@@ -4542,11 +4651,11 @@
     var modules = getNodeModules();
     if (!modules) throw new Error("CEP Node erişimi yok. Timeline planı dosyaya yazılamıyor.");
     if (!project || !project.projectRootPath) throw new Error("Proje kök yolu yok. Önce proje kaydedin veya doğru project.json yükleyin.");
-    ensureProjectFolders(project.projectRootPath, modules);
+    ensureProjectFolders(project.projectRootPath, modules, metaDirName(project));
 
     var mode = options && options.sourceMode ? options.sourceMode : "original_and_take";
     var gap = Number(project.gapSeconds || 0);
-    var metadataDir = modules.path.join(project.projectRootPath, ".audub");
+    var metadataDir = metaDirPath(project, modules);
     var csvPath = modules.path.join(metadataDir, "timeline-plan.csv");
     var jsonPath = modules.path.join(metadataDir, "timeline-plan.json");
     var notesPath = modules.path.join(metadataDir, "timeline-plan-readme.txt");
@@ -4560,7 +4669,7 @@
 
     var plan = {
       schemaVersion: 1,
-      app: "AU Dub Panel",
+      app: APP_NAME,
       appVersion: APP_VERSION,
       createdAt: new Date().toISOString(),
       projectId: project.projectId,
@@ -4586,7 +4695,7 @@
     modules.fs.writeFileSync(jsonPath, JSON.stringify(plan, null, 2), "utf8");
     modules.fs.writeFileSync(csvPath, csv.join("\r\n"), "utf8");
     modules.fs.writeFileSync(notesPath, [
-      "AU Dub Panel Timeline Plan",
+      "Odium Audition Plugin Timeline Plan",
       "Bu dosya Audition timeline otomasyonu için ara haritadır.",
       "Şu aşamada Audition timeline'ına doğrudan dokunmaz.",
       "CSV/JSON içindeki start, duration ve trackName bilgileri bir sonraki .sesx/host otomasyonunda kullanılacak.",
@@ -4623,7 +4732,7 @@
     var modules = getNodeModules();
     if (!modules) throw new Error("CEP Node erişimi yok. Timeline planı okunamıyor.");
     if (!project || !project.projectRootPath) throw new Error("Proje kök yolu yok.");
-    var metadataDir = modules.path.join(project.projectRootPath, ".audub");
+    var metadataDir = metaDirPath(project, modules);
     var planPath = project.lastTimelinePlan && project.lastTimelinePlan.jsonPath ? project.lastTimelinePlan.jsonPath : modules.path.join(metadataDir, "timeline-plan.json");
     if (!modules.fs.existsSync(planPath)) throw new Error("Timeline planı bulunamadı. Önce Timeline Plan Kaydet deyin.");
     var plan = JSON.parse(modules.fs.readFileSync(planPath, "utf8"));
@@ -4675,7 +4784,7 @@
     var ok = missingSources === 0 && overlapCount === 0;
     var report = {
       schemaVersion: 1,
-      app: "AU Dub Panel",
+      app: APP_NAME,
       appVersion: APP_VERSION,
       checkedAt: new Date().toISOString(),
       projectRootPath: normalizeSlashes(project.projectRootPath),
@@ -4707,6 +4816,1023 @@
     };
   }
 
+  /* ================================================================== */
+  /*  v2 ÇEKİRDEK                                                         */
+  /*  Hızlı süre okuma, ffmpeg bulma, Node'da paralel bölme/export,       */
+  /*  Audition'ın kendi session kopyasıyla paketleme, paket açma.         */
+  /* ================================================================== */
+
+  function nodeRequire() {
+    if (global.cep_node && global.cep_node.require) return global.cep_node.require;
+    return typeof global.require === "function" ? global.require : null;
+  }
+
+  function nodeModule(name) {
+    var req = nodeRequire();
+    if (!req) return null;
+    try { return req(name); } catch (e) { return null; }
+  }
+
+  // --- Ses süresi: dosya başlığından (tüm dosyayı çözmeden) ---
+
+  function readChunk(fs, fd, position, length, BufferCtor) {
+    var buf = BufferCtor.alloc(length);
+    var n = fs.readSync(fd, buf, 0, length, position);
+    return n === length ? buf : buf.slice(0, n);
+  }
+
+  function wavHeaderDuration(fs, fd, size, BufferCtor) {
+    var head = readChunk(fs, fd, 0, 12, BufferCtor);
+    if (head.length < 12) return null;
+    var riff = head.toString("ascii", 0, 4);
+    if ((riff !== "RIFF" && riff !== "RF64" && riff !== "BW64") || head.toString("ascii", 8, 12) !== "WAVE") return null;
+    var pos = 12, byteRate = 0, dataSize = null, ds64Data = null, dataStart = 0;
+    while (pos + 8 <= size) {
+      var hdr = readChunk(fs, fd, pos, 8, BufferCtor);
+      if (hdr.length < 8) break;
+      var id = hdr.toString("ascii", 0, 4);
+      var len = hdr.readUInt32LE(4);
+      if (id === "ds64") {
+        var ds = readChunk(fs, fd, pos + 8, 16, BufferCtor);
+        if (ds.length >= 16) ds64Data = ds.readUInt32LE(8) + ds.readUInt32LE(12) * 4294967296;
+      } else if (id === "fmt ") {
+        var fmt = readChunk(fs, fd, pos + 8, 16, BufferCtor);
+        if (fmt.length >= 12) byteRate = fmt.readUInt32LE(8);
+      } else if (id === "data") {
+        dataStart = pos + 8;
+        dataSize = (len === 0xFFFFFFFF && ds64Data !== null) ? ds64Data : len;
+        // Akışla yazılmış (boyutu 0/eksik) dosyalar: dosyanın geri kalanı veridir.
+        if (!dataSize || dataStart + dataSize > size) dataSize = size - dataStart;
+        break;
+      }
+      if (len === 0xFFFFFFFF) break;
+      pos += 8 + len + (len & 1);
+    }
+    if (!(byteRate > 0) || dataSize === null) return null;
+    return dataSize / byteRate;
+  }
+
+  function aiffHeaderDuration(fs, fd, size, BufferCtor) {
+    var head = readChunk(fs, fd, 0, 12, BufferCtor);
+    if (head.length < 12 || head.toString("ascii", 0, 4) !== "FORM") return null;
+    var kind = head.toString("ascii", 8, 12);
+    if (kind !== "AIFF" && kind !== "AIFC") return null;
+    var pos = 12;
+    while (pos + 8 <= size) {
+      var hdr = readChunk(fs, fd, pos, 8, BufferCtor);
+      if (hdr.length < 8) break;
+      var id = hdr.toString("ascii", 0, 4);
+      var len = hdr.readUInt32BE(4);
+      if (id === "COMM") {
+        var c = readChunk(fs, fd, pos + 8, 18, BufferCtor);
+        if (c.length < 18) return null;
+        var frames = c.readUInt32BE(2);
+        // 80-bit IEEE extended sample rate
+        var exp = ((c[8] & 0x7F) << 8) | c[9];
+        var hi = c.readUInt32BE(10), lo = c.readUInt32BE(14);
+        var rate = (hi * 4294967296 + lo) * Math.pow(2, exp - 16383 - 63);
+        return rate > 0 ? frames / rate : null;
+      }
+      pos += 8 + len + (len & 1);
+    }
+    return null;
+  }
+
+  // PCM/float WAV'ın örnek formatı ve veri konumu (Node'da doğrudan kesmek için).
+  function readWavInfo(filePath, modules) {
+    modules = modules || getNodeModules();
+    var bufferMod = nodeModule("buffer");
+    if (!modules || !bufferMod) return null;
+    var B = bufferMod.Buffer;
+    var fd = null;
+    try {
+      var size = modules.fs.statSync(filePath).size;
+      fd = modules.fs.openSync(filePath, "r");
+      var head = readChunk(modules.fs, fd, 0, 12, B);
+      if (head.length < 12) return null;
+      var riff = head.toString("ascii", 0, 4);
+      if ((riff !== "RIFF" && riff !== "RF64" && riff !== "BW64") || head.toString("ascii", 8, 12) !== "WAVE") return null;
+      var pos = 12, info = null, ds64Data = null;
+      while (pos + 8 <= size) {
+        var hdr = readChunk(modules.fs, fd, pos, 8, B);
+        if (hdr.length < 8) break;
+        var id = hdr.toString("ascii", 0, 4);
+        var len = hdr.readUInt32LE(4);
+        if (id === "ds64") {
+          var ds = readChunk(modules.fs, fd, pos + 8, 16, B);
+          if (ds.length >= 16) ds64Data = ds.readUInt32LE(8) + ds.readUInt32LE(12) * 4294967296;
+        } else if (id === "fmt ") {
+          var f = readChunk(modules.fs, fd, pos + 8, Math.min(len, 40), B);
+          if (f.length < 16) return null;
+          var tag = f.readUInt16LE(0);
+          if (tag === 0xFFFE && f.length >= 26) tag = f.readUInt16LE(24); // WAVE_FORMAT_EXTENSIBLE alt formatı
+          info = { format: tag, channels: f.readUInt16LE(2), sampleRate: f.readUInt32LE(4), blockAlign: f.readUInt16LE(12), bits: f.readUInt16LE(14) };
+        } else if (id === "data") {
+          if (!info) return null;
+          var dataStart = pos + 8;
+          var dataSize = (len === 0xFFFFFFFF && ds64Data !== null) ? ds64Data : len;
+          if (!dataSize || dataStart + dataSize > size) dataSize = size - dataStart;
+          info.dataStart = dataStart;
+          info.dataSize = dataSize;
+          info.frames = info.blockAlign > 0 ? Math.floor(dataSize / info.blockAlign) : 0;
+          var okFormat = (info.format === 1 && [8, 16, 24, 32].indexOf(info.bits) >= 0) || (info.format === 3 && (info.bits === 32 || info.bits === 64));
+          info.decodable = okFormat && info.channels > 0 && info.sampleRate > 0 && info.blockAlign === info.channels * info.bits / 8;
+          return info;
+        }
+        if (len === 0xFFFFFFFF) break;
+        pos += 8 + len + (len & 1);
+      }
+      return null;
+    } catch (e) {
+      return null;
+    } finally {
+      if (fd !== null) { try { modules.fs.closeSync(fd); } catch (eClose) {} }
+    }
+  }
+
+  // WAV'ın [startFrame, startFrame+frameCount) aralığını float örneklere çevirir (serpiştirilmiş kanallar).
+  function readWavFrames(filePath, info, startFrame, frameCount, modules) {
+    var B = nodeModule("buffer").Buffer;
+    var first = Math.max(0, Math.min(info.frames, Math.floor(startFrame)));
+    var count = Math.max(0, Math.min(info.frames - first, Math.floor(frameCount)));
+    var bytes = count * info.blockAlign;
+    var raw = B.from(new ArrayBuffer(bytes));
+    var fd = modules.fs.openSync(filePath, "r");
+    try {
+      var got = 0;
+      while (got < bytes) {
+        var n = modules.fs.readSync(fd, raw, got, bytes - got, info.dataStart + first * info.blockAlign + got);
+        if (!n) break;
+        got += n;
+      }
+    } finally { modules.fs.closeSync(fd); }
+    var total = count * info.channels;
+    var out = new Float32Array(total);
+    var i;
+    if (info.format === 3 && info.bits === 32) {
+      out.set(new Float32Array(raw.buffer, raw.byteOffset, total));
+    } else if (info.format === 3) {
+      for (i = 0; i < total; i++) out[i] = raw.readDoubleLE(i * 8);
+    } else if (info.bits === 16) {
+      var s16 = new Int16Array(raw.buffer, raw.byteOffset, total);
+      for (i = 0; i < total; i++) out[i] = s16[i] / 32768;
+    } else if (info.bits === 24) {
+      for (i = 0; i < total; i++) out[i] = raw.readIntLE(i * 3, 3) / 8388608;
+    } else if (info.bits === 32) {
+      var s32 = new Int32Array(raw.buffer, raw.byteOffset, total);
+      for (i = 0; i < total; i++) out[i] = s32[i] / 2147483648;
+    } else {
+      for (i = 0; i < total; i++) out[i] = (raw[i] - 128) / 128;
+    }
+    return out;
+  }
+
+  // ffmpeg volumedetect ile aynı anlam: mean = RMS dBFS, max = tepe dBFS.
+  function sampleLevelStats(samples) {
+    var sum = 0, peak = 0;
+    for (var i = 0; i < samples.length; i++) {
+      var v = samples[i];
+      sum += v * v;
+      var a = v < 0 ? -v : v;
+      if (a > peak) peak = a;
+    }
+    var n = samples.length || 1;
+    return {
+      mean: sum > 0 ? Number((10 * Math.log10(sum / n)).toFixed(2)) : -120,
+      max: peak > 0 ? Number((20 * Math.log10(peak)).toFixed(2)) : -120
+    };
+  }
+
+  // 32-bit float WAV yazar (Audition mixdown'ıyla aynı kalite, kırpma yok).
+  function writeFloatWav(filePath, samples, channels, sampleRate, modules) {
+    var B = nodeModule("buffer").Buffer;
+    var dataBytes = samples.length * 4;
+    var header = B.alloc(58);
+    header.write("RIFF", 0, "ascii");
+    header.writeUInt32LE(50 + dataBytes, 4);
+    header.write("WAVE", 8, "ascii");
+    header.write("fmt ", 12, "ascii");
+    header.writeUInt32LE(18, 16);
+    header.writeUInt16LE(3, 20);
+    header.writeUInt16LE(channels, 22);
+    header.writeUInt32LE(sampleRate, 24);
+    header.writeUInt32LE(sampleRate * channels * 4, 28);
+    header.writeUInt16LE(channels * 4, 32);
+    header.writeUInt16LE(32, 34);
+    header.writeUInt16LE(0, 36);
+    header.write("fact", 38, "ascii");
+    header.writeUInt32LE(4, 42);
+    header.writeUInt32LE(Math.floor(samples.length / channels), 46);
+    header.write("data", 50, "ascii");
+    header.writeUInt32LE(dataBytes, 54);
+    var body = B.from(samples.buffer, samples.byteOffset, dataBytes);
+    var fd = modules.fs.openSync(filePath, "w");
+    try {
+      modules.fs.writeSync(fd, header, 0, header.length, 0);
+      modules.fs.writeSync(fd, body, 0, body.length, header.length);
+    } finally { modules.fs.closeSync(fd); }
+  }
+
+  // Senkron, çok hızlı: sadece başlık okunur. Desteklenmeyen/bozuk dosyada null.
+  function readAudioHeaderDuration(filePath, modules) {
+    modules = modules || getNodeModules();
+    var bufferMod = nodeModule("buffer");
+    if (!modules || !bufferMod) return null;
+    var fd = null;
+    try {
+      var size = modules.fs.statSync(filePath).size;
+      fd = modules.fs.openSync(filePath, "r");
+      var d = wavHeaderDuration(modules.fs, fd, size, bufferMod.Buffer);
+      if (d === null) d = aiffHeaderDuration(modules.fs, fd, size, bufferMod.Buffer);
+      return (d !== null && isFinite(d) && d >= 0) ? Number(d.toFixed(3)) : null;
+    } catch (e) {
+      return null;
+    } finally {
+      if (fd !== null) { try { modules.fs.closeSync(fd); } catch (eClose) {} }
+    }
+  }
+
+  function parseFfmpegDuration(text) {
+    var m = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(String(text || ""));
+    if (!m) return null;
+    return Number((Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])).toFixed(3));
+  }
+
+  // Başlık -> ffmpeg -> WebAudio sırasıyla dener.
+  function readAudioDuration(filePath, modules, ffmpegPath) {
+    modules = modules || getNodeModules();
+    var fromHeader = readAudioHeaderDuration(filePath, modules);
+    if (fromHeader !== null) return Promise.resolve(fromHeader);
+    var ffmpeg = ffmpegPath || resolveFfmpegPath();
+    var probe = ffmpeg
+      ? runProcessCaptured(ffmpeg, ["-hide_banner", "-i", filePath], { processTimeoutMs: 30000 })
+          .then(function (r) { return parseFfmpegDuration(r.stderr); }, function () { return null; })
+      : Promise.resolve(null);
+    return probe.then(function (d) {
+      if (d !== null) return d;
+      return readDurationFromPath(filePath, modules);
+    });
+  }
+
+  // --- FFmpeg bulma ---
+  // Sıra: kurulumla gelen tools/ffmpeg.exe -> PATH (Audition'ın eski ortamı yerine
+  // kayıt defterindeki GÜNCEL PATH de okunur) -> bilinen kurulum yerleri.
+
+  var ffmpegCache = { path: null, checked: {}, missAt: 0 };
+
+  function registryPathEntries() {
+    var cp = getChildProcessModule();
+    if (!cp) return [];
+    var keys = ["HKCU\\Environment", "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment"];
+    var env = (nodeModule("process") || {}).env || {};
+    var out = [];
+    for (var i = 0; i < keys.length; i++) {
+      try {
+        var r = cp.spawnSync("reg", ["query", keys[i], "/v", "Path"], { encoding: "utf8", windowsHide: true, timeout: 5000 });
+        var m = /Path\s+REG_(?:EXPAND_)?SZ\s+(.*)/i.exec(String(r.stdout || ""));
+        if (!m) continue;
+        var parts = m[1].trim().split(";");
+        for (var j = 0; j < parts.length; j++) {
+          var p = parts[j].trim().replace(/%([^%]+)%/g, function (all, name) { return env[name] || env[name.toUpperCase()] || all; });
+          if (p) out.push(p);
+        }
+      } catch (e) {}
+    }
+    return out;
+  }
+
+  function ffmpegCandidates(extensionDir) {
+    var modules = getNodeModules();
+    var env = (nodeModule("process") || {}).env || {};
+    var list = [];
+    function add(p) { if (p) list.push(normalizeSlashes(p)); }
+    if (extensionDir) add(modules.path.join(extensionDir, "tools", "ffmpeg.exe"));
+    var appData = env.APPDATA || "";
+    if (appData) {
+      add(modules.path.join(appData, "Adobe", "CEP", "extensions", "OdiumAuditionPlugin", "tools", "ffmpeg.exe"));
+      add(modules.path.join(appData, "Adobe", "CEP", "extensions", "AU-Dub-Panel", "tools", "ffmpeg.exe"));
+    }
+    var dirs = String(env.PATH || env.Path || "").split(";").concat(registryPathEntries());
+    for (var i = 0; i < dirs.length; i++) {
+      var d = String(dirs[i] || "").trim().replace(/^"|"$/g, "");
+      if (d) add(modules.path.join(d, "ffmpeg.exe"));
+    }
+    if (env.LOCALAPPDATA) add(modules.path.join(env.LOCALAPPDATA, "Microsoft", "WinGet", "Links", "ffmpeg.exe"));
+    add("C:/ffmpeg/bin/ffmpeg.exe");
+    add("C:/Program Files/ffmpeg/bin/ffmpeg.exe");
+    add("C:/ProgramData/chocolatey/bin/ffmpeg.exe");
+    if (env.USERPROFILE) add(modules.path.join(env.USERPROFILE, "scoop", "shims", "ffmpeg.exe"));
+    var seen = {}, uniq = [];
+    for (var k = 0; k < list.length; k++) {
+      var key = list[k].toLowerCase();
+      if (!seen[key]) { seen[key] = true; uniq.push(list[k]); }
+    }
+    return uniq;
+  }
+
+  function ffmpegWorks(exe) {
+    if (Object.prototype.hasOwnProperty.call(ffmpegCache.checked, exe)) return ffmpegCache.checked[exe];
+    var ok = false;
+    var modules = getNodeModules();
+    var cp = getChildProcessModule();
+    try {
+      if (modules && modules.fs.existsSync(exe) && cp) {
+        var r = cp.spawnSync(exe, ["-hide_banner", "-version"], { windowsHide: true, timeout: 10000 });
+        ok = !!r && r.status === 0;
+      }
+    } catch (e) { ok = false; }
+    ffmpegCache.checked[exe] = ok;
+    return ok;
+  }
+
+  // Çalışan ffmpeg.exe'nin yolunu döndürür; bulamazsa "".
+  function resolveFfmpegPath(options) {
+    options = options || {};
+    if (!options.refresh && ffmpegCache.path && ffmpegWorks(ffmpegCache.path)) return ffmpegCache.path;
+    if (options.refresh) ffmpegCache.checked = {};
+    else if (ffmpegCache.missAt && Date.now() - ffmpegCache.missAt < 15000) return "";
+    if (!getNodeModules()) return "";
+    var cands = ffmpegCandidates(options.extensionDir || "");
+    for (var i = 0; i < cands.length; i++) {
+      if (ffmpegWorks(cands[i])) { ffmpegCache.path = cands[i]; ffmpegCache.missAt = 0; return cands[i]; }
+    }
+    ffmpegCache.missAt = Date.now();
+    return "";
+  }
+
+  function ffmpegMissingError() {
+    var e = new Error("FFmpeg bulunamadı. Eklentiyi kurulum dosyasıyla (OdiumAuditionPluginSetup.exe) yeniden kur; kurulum FFmpeg'i otomatik indirir.");
+    e.code = "FFMPEG_MISSING";
+    return e;
+  }
+
+  function secondsArg(value) {
+    return Number(Math.max(0, Number(value) || 0).toFixed(3)).toString();
+  }
+
+  function parseVolumeText(text) {
+    var s = String(text || "");
+    var mm = /mean_volume:\s*(-?[\d.]+)\s*dB/.exec(s);
+    var mx = /max_volume:\s*(-?[\d.]+)\s*dB/.exec(s);
+    if (!mm) return null;
+    return { mean: Number(mm[1]), max: mx ? Number(mx[1]) : null };
+  }
+
+  function lastLines(text, n) {
+    var lines = String(text || "").split(/\r?\n/).filter(function (l) { return l.trim(); });
+    return lines.slice(-(n || 2)).join(" | ");
+  }
+
+  function renameReplaceSync(modules, from, to) {
+    try { if (modules.fs.existsSync(to)) modules.fs.unlinkSync(to); } catch (e) {}
+    modules.fs.renameSync(from, to);
+  }
+
+  // Uzun işlemlerde panel donmasın: olay döngüsüne kısa nefes aldırır.
+  function yieldToUi() {
+    return new Promise(function (resolve) { setTimeout(resolve, 0); });
+  }
+
+  function takeHasMixBounds(take) {
+    return !!take && typeof take.mixStart === "number" && typeof take.mixEnd === "number" && take.mixEnd > take.mixStart;
+  }
+
+  // --- MİXÇİ: tek mixdown dosyasını repliklere böl (Node, paralel) ---
+  // Her parça tek ffmpeg geçişinde kesilir ve aynı anda ölçülür (volumedetect);
+  // düzey farkı varsa ikinci kısa geçişte gain uygulanır. Take ASLA orijinal
+  // süreye kırpılmaz: kesim [mixStart, mixEnd] = kaydın gerçek timeline aralığı.
+  async function splitMixAsync(project, mixPath, options) {
+    options = options || {};
+    var modules = getNodeModules();
+    if (!modules) throw new Error("Node.js erişimi yok.");
+    if (!project || !project.lines || !project.lines.length) throw new Error("Önce projeyi yükle.");
+    if (!project.projectRootPath) throw new Error("Proje kök yolu yok.");
+    if (!mixPath || !modules.fs.existsSync(mixPath)) throw new Error("Mixdown dosyası bulunamadı: " + normalizeSlashes(mixPath || ""));
+    var progress = typeof options.onProgress === "function" ? options.onProgress : function () {};
+    var concurrency = Math.max(1, Number(options.concurrency || 4));
+
+    project.levelMatchOriginal = options.levelMatch !== false;
+    delete project.lastMixSplitScript;
+
+    var mixAbs = normalizeSlashes(modules.path.resolve(mixPath));
+    // WAV mixdown (Audition'ın çıktısı) doğrudan Node'da kesilir: ffmpeg gerekmez, çok hızlı.
+    var mixWav = options.forceFfmpeg ? null : readWavInfo(mixAbs, modules);
+    var useNode = !!(mixWav && mixWav.decodable);
+    var ffmpeg = options.ffmpegPath || resolveFfmpegPath({ extensionDir: options.extensionDir });
+    if (!useNode && !ffmpeg) throw ffmpegMissingError();
+    var mixInfo = {
+      fileName: modules.path.basename(mixAbs),
+      relativePath: isPathInsideRoot(mixAbs, project.projectRootPath) ? normalizeSlashes(modules.path.relative(project.projectRootPath, mixAbs)) : null,
+      absolutePath: mixAbs
+    };
+
+    var allItems = createMixSplitItems(project, mixInfo);
+    var items = [];
+    var skipped = [];
+    for (var i = 0; i < allItems.length; i++) {
+      var line = findLineById(project, allItems[i].lineId);
+      if (boundsTakeForLine(line)) items.push(allItems[i]);
+      else skipped.push(line.originalName || line.lineId);
+    }
+    if (!items.length) {
+      var noBounds = new Error("Bu projede eşlenmiş kayıt yok. Seslendirmen 'Kayıtları eşle' adımını yapmadan paket göndermiş olabilir.");
+      noBounds.code = "NO_BOUNDS";
+      throw noBounds;
+    }
+
+    var maxEnd = 0;
+    for (var e = 0; e < items.length; e++) if (items[e].mixEnd > maxEnd) maxEnd = items[e].mixEnd;
+    var mixDuration = typeof options.mixDurationSeconds === "number" ? options.mixDurationSeconds
+      : (useNode ? Number((mixWav.frames / mixWav.sampleRate).toFixed(3)) : await readAudioDuration(mixAbs, modules, ffmpeg));
+    if (mixDuration !== null && mixDuration + 0.05 < maxEnd) {
+      var shortErr = new Error("Mixdown kısa: " + mixDuration.toFixed(2) + " sn, ama son kayıt " + maxEnd.toFixed(2) +
+        " sn'de bitiyor. Mixdown'ı session'ın BAŞINDAN (0:00) SONUNA kadar al (File > Export > Multitrack Mixdown > Entire Session).");
+      shortErr.code = "MIX_TOO_SHORT";
+      throw shortErr;
+    }
+
+    var outputDir = ensureDirSync(modules.path.join(project.projectRootPath, "Audio", "Takes"), modules);
+    var createdAt = new Date().toISOString();
+    project.lastMixSplitPlan = {
+      jsonPath: null,
+      createdAt: createdAt,
+      itemCount: items.length,
+      mixFileName: mixInfo.fileName,
+      mixFileRelativePath: mixInfo.relativePath,
+      mixFileAbsolutePath: mixInfo.absolutePath,
+      items: items
+    };
+    try {
+      var planPath = modules.path.join(metaDirPath(project, modules), "mix-split-plan.json");
+      modules.fs.writeFileSync(planPath, JSON.stringify({ app: APP_NAME, appVersion: APP_VERSION, createdAt: createdAt, mix: mixInfo, items: items }, null, 2), "utf8");
+      project.lastMixSplitPlan.jsonPath = normalizeSlashes(planPath);
+    } catch (ePlan) {}
+
+    // Orijinal referans düzeyleri (her dosya bir kez ölçülür).
+    var refStats = {};
+    if (project.levelMatchOriginal) {
+      var refs = [];
+      var seenRef = {};
+      for (var r = 0; r < items.length; r++) {
+        var ref = items[r].levelRefPath;
+        if (ref && !seenRef[ref]) { seenRef[ref] = true; refs.push(ref); }
+      }
+      var measured = 0;
+      await mapWithConcurrency(refs, concurrency, function (refPath) {
+        var refWav = readWavInfo(refPath, modules);
+        var measure;
+        if (refWav && refWav.decodable) {
+          measure = yieldToUi().then(function () { refStats[refPath] = sampleLevelStats(readWavFrames(refPath, refWav, 0, refWav.frames, modules)); });
+        } else if (ffmpeg) {
+          measure = runProcessCaptured(ffmpeg, ["-hide_banner", "-nostats", "-i", refPath, "-af", "volumedetect", "-f", "null", "-"], options)
+            .then(function (res) { refStats[refPath] = parseVolumeText(res.stderr); });
+        } else {
+          measure = Promise.resolve();
+        }
+        return measure.then(null, function () { refStats[refPath] = null; })
+          .then(function () { measured++; progress({ phase: "measure", completed: measured, total: refs.length }); });
+      });
+    }
+
+    var done = 0, okCount = 0, leveled = 0;
+    var failed = [], silent = [], warnings = [];
+
+    function levelGainDb(it, piece) {
+      var target = it.levelRefPath ? refStats[it.levelRefPath] : null;
+      if (!project.levelMatchOriginal || !target || !piece || piece.max === null) return 0;
+      var applied = Math.min(target.mean - piece.mean, -1.0 - piece.max); // tepe -1 dBFS'i aşmasın
+      return Math.abs(applied) < 0.3 ? 0 : applied;
+    }
+
+    if (useNode) {
+      var sr = mixWav.sampleRate;
+      for (var ni = 0; ni < items.length; ni++) {
+        var nit = items[ni];
+        try {
+          var samples = readWavFrames(mixAbs, mixWav, Math.round(nit.mixStart * sr), Math.round(nit.duration * sr), modules);
+          var stats = sampleLevelStats(samples);
+          if (stats.mean < -80) {
+            silent.push(nit.originalName || nit.lineId);
+          } else {
+            var gainDb = levelGainDb(nit, stats);
+            if (gainDb) {
+              var g = Math.pow(10, gainDb / 20);
+              for (var si = 0; si < samples.length; si++) samples[si] *= g;
+              leveled++;
+            }
+          }
+          writeFloatWav(modules.path.join(outputDir, nit.outputFileName), samples, mixWav.channels, sr, modules);
+          okCount++;
+        } catch (eNode) {
+          failed.push((nit.originalName || nit.lineId) + ": " + (eNode && eNode.message ? eNode.message : eNode));
+        }
+        done++;
+        progress({ phase: "split", completed: done, total: items.length });
+        if (ni % 4 === 3) await yieldToUi();
+      }
+    }
+
+    if (!useNode) await mapWithConcurrency(items, concurrency, function (it) {
+      var outPath = modules.path.join(outputDir, it.outputFileName);
+      var args = ["-hide_banner", "-nostats", "-y", "-ss", secondsArg(it.mixStart), "-t", secondsArg(it.duration),
+        "-i", mixAbs, "-af", "volumedetect", "-c:a", "pcm_f32le", outPath];
+      return runProcessCaptured(ffmpeg, args, options).then(function (res) {
+        if (res.status !== 0 || !modules.fs.existsSync(outPath)) {
+          failed.push((it.originalName || it.lineId) + ": " + lastLines(res.stderr, 1));
+          return null;
+        }
+        okCount++;
+        var piece = parseVolumeText(res.stderr);
+        if (piece && piece.mean < -80) { silent.push(it.originalName || it.lineId); return null; }
+        var applied = levelGainDb(it, piece);
+        if (!applied) return null;
+        var tmp = outPath + ".lvl.wav";
+        return runProcessCaptured(ffmpeg, ["-hide_banner", "-nostats", "-loglevel", "error", "-y", "-i", outPath,
+          "-af", "volume=" + applied.toFixed(2) + "dB", "-c:a", "pcm_f32le", tmp], options).then(function (lv) {
+          if (lv.status === 0 && modules.fs.existsSync(tmp)) { renameReplaceSync(modules, tmp, outPath); leveled++; }
+          else { warnings.push("Düzey uygulanamadı: " + (it.originalName || it.lineId)); try { modules.fs.unlinkSync(tmp); } catch (eTmp) {} }
+        });
+      }, function (err) {
+        failed.push((it.originalName || it.lineId) + ": " + (err && err.message ? err.message : err));
+      }).then(function () {
+        done++;
+        progress({ phase: "split", completed: done, total: items.length });
+      });
+    });
+
+    var verify = verifyMixSplitOutputs(project, true);
+    return {
+      ok: failed.length === 0 && verify.ok,
+      engine: useNode ? "node" : "ffmpeg",
+      total: items.length,
+      split: okCount,
+      leveled: leveled,
+      levelMatch: project.levelMatchOriginal,
+      failed: failed,
+      silent: silent,
+      skipped: skipped,
+      warnings: warnings,
+      mixDuration: mixDuration,
+      outputDir: normalizeSlashes(outputDir),
+      verify: verify
+    };
+  }
+
+  // Panelin kendi ürettiği eski mixdown'ları (mixdown_YYYYMMDD_HHMMSS.wav/.pkf) siler; yer kaplamasın.
+  function pruneOldMixdowns(project, keepPath) {
+    var modules = getNodeModules();
+    if (!modules || !project || !project.projectRootPath) return 0;
+    var dir = modules.path.join(project.projectRootPath, "Audio", "Mix");
+    var keep = normalizeSlashes(keepPath || "").toLowerCase().replace(/\.wav$/, "");
+    var removed = 0, entries = [];
+    try { entries = modules.fs.readdirSync(dir); } catch (e) { return 0; }
+    for (var i = 0; i < entries.length; i++) {
+      if (!/^mixdown_\d{8}_\d{6}\.(wav|pkf)$/i.test(entries[i])) continue;
+      var full = modules.path.join(dir, entries[i]);
+      if (normalizeSlashes(full).toLowerCase().replace(/\.(wav|pkf)$/, "") === keep) continue;
+      try { modules.fs.unlinkSync(full); removed++; } catch (eDel) {}
+    }
+    return removed;
+  }
+
+  // --- MİXÇİ: orijinal isimlerle toplu export (Node, paralel) ---
+  // Sadece gerçek bir dosyası olan take'ler export edilir. Kaydı olmayan repliğe
+  // ORİJİNAL ses koyulmaz (yanlışlıkla orijinali dublaj diye teslim etmemek için).
+  async function exportLinesAsync(project, options) {
+    options = options || {};
+    var modules = getNodeModules();
+    if (!modules) throw new Error("Node.js erişimi yok.");
+    if (!project || !project.lines || !project.lines.length) throw new Error("Önce projeyi yükle.");
+    if (!project.projectRootPath) throw new Error("Proje kök yolu yok.");
+    var ffmpeg = options.ffmpegPath || resolveFfmpegPath({ extensionDir: options.extensionDir });
+    if (!ffmpeg) throw ffmpegMissingError();
+    var progress = typeof options.onProgress === "function" ? options.onProgress : function () {};
+
+    if (options.presetId) project.exportPreset = createExportPreset(options.presetId);
+    var preset = project.exportPreset || createExportPreset("game_wav_48k_24_mono");
+    project.exportOutputDir = options.outDir ? normalizeSlashes(options.outDir) : "";
+    var exportDir = ensureDirSync(options.outDir ? String(options.outDir) : modules.path.join(project.projectRootPath, "Audio", "Exports"), modules);
+    var codecArgs = ffmpegArgsForPreset(preset);
+
+    var items = createExportItems(project);
+    var jobs = [], skipped = [], missing = [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      var label = it.originalName || it.lineId;
+      if (it.sourceType !== "selected_take" && !options.includeOriginalFallback) { skipped.push({ name: label, reason: "kaydı yok" }); continue; }
+      if (it.sourceType === "selected_take" && !it.sourceAbsolutePath && !it.sourceRelativePath) { skipped.push({ name: label, reason: "mixdown bölünmedi" }); continue; }
+      var src = chooseExportSourcePath(project, it, modules);
+      if (!src || !modules.fs.existsSync(src)) { missing.push(label + " (" + normalizeSlashes(src || "?") + ")"); continue; }
+      jobs.push({ item: it, src: src, out: modules.path.join(exportDir, it.outputFileName) });
+    }
+
+    // Her ffmpeg başlatması Windows'ta pahalı (~1 sn): dosyalar gruplar halinde TEK
+    // ffmpeg işlemiyle dönüştürülür. Bir grup hata verirse o gruptakiler tek tek denenir.
+    var done = 0, exported = 0, failed = [];
+    var batchSize = Math.max(1, Number(options.batchSize || 24));
+    var batches = [];
+    for (var b = 0; b < jobs.length; b += batchSize) batches.push(jobs.slice(b, b + batchSize));
+    var procOpts = { runProcess: options.runProcess, processTimeoutMs: options.processTimeoutMs || 900000 };
+
+    function outputOk(job) {
+      try { return modules.fs.statSync(job.out).size > 0; } catch (e) { return false; }
+    }
+    function finishJob(job, ok, why) {
+      if (ok) exported++;
+      else failed.push((job.item.originalName || job.item.lineId) + ": " + (why || "çıktı yazılamadı"));
+      done++;
+      progress({ phase: "export", completed: done, total: jobs.length });
+    }
+    function runSingle(job) {
+      var args = ["-hide_banner", "-nostats", "-loglevel", "error", "-y", "-i", job.src].concat(codecArgs, [job.out]);
+      return runProcessCaptured(ffmpeg, args, procOpts).then(function (res) {
+        finishJob(job, res.status === 0 && outputOk(job), lastLines(res.stderr, 1));
+      }, function (err) { finishJob(job, false, err && err.message ? err.message : String(err)); });
+    }
+
+    await mapWithConcurrency(batches, Math.max(1, Number(options.concurrency || 3)), function (batch) {
+      if (batch.length === 1) return runSingle(batch[0]);
+      var args = ["-hide_banner", "-nostats", "-loglevel", "error", "-y"];
+      for (var k = 0; k < batch.length; k++) {
+        try { if (modules.fs.existsSync(batch[k].out)) modules.fs.unlinkSync(batch[k].out); } catch (eDel) {}
+        args.push("-i", batch[k].src);
+      }
+      for (var o = 0; o < batch.length; o++) {
+        args.push("-map", o + ":a:0", "-map_metadata", String(o));
+        args = args.concat(codecArgs);
+        args.push(batch[o].out);
+      }
+      return runProcessCaptured(ffmpeg, args, procOpts).then(function (res) {
+        var retry = [];
+        for (var q = 0; q < batch.length; q++) {
+          if (res.status === 0 && outputOk(batch[q])) finishJob(batch[q], true);
+          else retry.push(batch[q]);
+        }
+        return mapWithConcurrency(retry, 2, runSingle);
+      }, function () { return mapWithConcurrency(batch, 2, runSingle); });
+    });
+
+    var report = {
+      app: APP_NAME, appVersion: APP_VERSION, createdAt: new Date().toISOString(),
+      preset: preset.name, exportDir: normalizeSlashes(exportDir),
+      total: items.length, exported: exported, skipped: skipped, missing: missing, failed: failed
+    };
+    try { modules.fs.writeFileSync(modules.path.join(metaDirPath(project, modules), "export-report.json"), JSON.stringify(report, null, 2), "utf8"); } catch (eRep) {}
+    project.lastExport = { createdAt: report.createdAt, exportDir: report.exportDir, exported: exported, total: items.length, preset: preset.id };
+    project.updatedAt = new Date().toISOString();
+    try { saveProject(project); } catch (eSave) {}
+    report.ok = failed.length === 0 && missing.length === 0 && exported > 0;
+    return report;
+  }
+
+  // --- Klasör yardımcıları ---
+
+  function removeTreeSync(target, modules) {
+    modules = modules || getNodeModules();
+    try {
+      var st = modules.fs.lstatSync(target);
+      if (st.isDirectory()) {
+        var entries = modules.fs.readdirSync(target);
+        for (var i = 0; i < entries.length; i++) removeTreeSync(modules.path.join(target, entries[i]), modules);
+        modules.fs.rmdirSync(target);
+      } else {
+        modules.fs.unlinkSync(target);
+      }
+    } catch (e) {
+      if (!e || e.code !== "ENOENT") throw e;
+    }
+  }
+
+  function listFilesRecursive(dir, modules, out) {
+    out = out || [];
+    var entries = [];
+    try { entries = modules.fs.readdirSync(dir); } catch (e) { return out; }
+    for (var i = 0; i < entries.length; i++) {
+      var full = modules.path.join(dir, entries[i]);
+      var st = null;
+      try { st = modules.fs.statSync(full); } catch (eSt) { continue; }
+      if (st.isDirectory()) listFilesRecursive(full, modules, out);
+      else out.push({ path: full, size: st.size });
+    }
+    return out;
+  }
+
+  function runPowerShell(script, options) {
+    return runProcessCaptured("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], options);
+  }
+
+  // Klasör İÇERİĞİNİ zip'ler (kök klasör eklenmez: Windows "Tümünü ayıkla" tek klasör üretir).
+  function zipDirectoryAsync(srcDir, zipPath, options) {
+    var modules = getNodeModules();
+    try { if (modules.fs.existsSync(zipPath)) modules.fs.unlinkSync(zipPath); } catch (e) {}
+    // PowerShell 5.1 (.NET eski davranış) zip içine \ ile yol yazar; standart / için anahtar kapatılır.
+    var script = "$ErrorActionPreference = 'Stop'; [AppContext]::SetSwitch('Switch.System.IO.Compression.ZipFile.UseBackslash', $false); " +
+      "Add-Type -AssemblyName System.IO.Compression.FileSystem; " +
+      "[System.IO.Compression.ZipFile]::CreateFromDirectory(" + psQuote(srcDir) + ", " + psQuote(zipPath) +
+      ", [System.IO.Compression.CompressionLevel]::Fastest, $false)";
+    return runPowerShell(script, { processTimeoutMs: (options && options.processTimeoutMs) || 3600000 }).then(function (r) {
+      if (r.status !== 0 || !modules.fs.existsSync(zipPath)) throw new Error("Zip oluşturulamadı: " + (lastLines(r.stderr, 2) || ("kod " + r.status)));
+      return { zipPath: normalizeSlashes(zipPath), sizeBytes: modules.fs.statSync(zipPath).size };
+    });
+  }
+
+  function extractZipAsync(zipPath, destDir, options) {
+    var modules = getNodeModules();
+    var script = "$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; " +
+      "[System.IO.Compression.ZipFile]::ExtractToDirectory(" + psQuote(zipPath) + ", " + psQuote(destDir) + ")";
+    return runPowerShell(script, { processTimeoutMs: (options && options.processTimeoutMs) || 3600000 }).then(function (r) {
+      if (r.status !== 0 || !modules.fs.existsSync(destDir)) throw new Error("Zip açılamadı: " + (lastLines(r.stderr, 2) || ("kod " + r.status)));
+      return normalizeSlashes(destDir);
+    });
+  }
+
+  // --- Session <-> proje ---
+
+  // Session (.sesx) klasöründe panelin proje dosyası var mı? (.odium, sonra eski .audub)
+  function findSessionProject(sesxPath) {
+    var modules = getNodeModules();
+    if (!modules || !sesxPath) return "";
+    var dir = modules.path.dirname(String(sesxPath));
+    for (var i = 0; i < META_DIR_NAMES.length; i++) {
+      var p = modules.path.join(dir, META_DIR_NAMES[i], "project.json");
+      if (modules.fs.existsSync(p)) return normalizeSlashes(p);
+    }
+    return "";
+  }
+
+  function sessionFilesIn(dir, modules) {
+    var out = [];
+    try {
+      var entries = modules.fs.readdirSync(dir);
+      for (var i = 0; i < entries.length; i++) {
+        if (/\.sesx$/i.test(entries[i])) out.push(normalizeSlashes(modules.path.join(dir, entries[i])));
+      }
+    } catch (e) {}
+    return out;
+  }
+
+  // Bir klasörde (en fazla `depth` seviye aşağı) proje kökünü arar: .odium/.audub içinde project.json.
+  function findPackageRoot(dir, modules, depth) {
+    for (var i = 0; i < META_DIR_NAMES.length; i++) {
+      if (modules.fs.existsSync(modules.path.join(dir, META_DIR_NAMES[i], "project.json"))) return dir;
+    }
+    if (!(depth > 0)) return "";
+    var entries = [];
+    try { entries = modules.fs.readdirSync(dir); } catch (e) { return ""; }
+    for (var j = 0; j < entries.length; j++) {
+      if (entries[j].charAt(0) === "." || /_CopiedFiles$/i.test(entries[j]) || /^(Backup|Audio)$/i.test(entries[j])) continue;
+      var full = modules.path.join(dir, entries[j]);
+      var st = null;
+      try { st = modules.fs.statSync(full); } catch (eSt) { continue; }
+      if (!st.isDirectory()) continue;
+      var found = findPackageRoot(full, modules, depth - 1);
+      if (found) return found;
+    }
+    return "";
+  }
+
+  function describePackageRoot(root, modules) {
+    var projectJsonPath = "";
+    for (var i = 0; i < META_DIR_NAMES.length; i++) {
+      var p = modules.path.join(root, META_DIR_NAMES[i], "project.json");
+      if (modules.fs.existsSync(p)) { projectJsonPath = p; break; }
+    }
+    var sesxPath = "";
+    var sessions = sessionFilesIn(root, modules);
+    if (projectJsonPath && sessions.length > 1) {
+      try {
+        var pj = JSON.parse(modules.fs.readFileSync(projectJsonPath, "utf8"));
+        for (var s = 0; s < sessions.length; s++) {
+          if (pj.sessionFile && modules.path.basename(sessions[s]).toLowerCase() === String(pj.sessionFile).toLowerCase()) sesxPath = sessions[s];
+        }
+      } catch (e) {}
+    }
+    if (!sesxPath && sessions.length) sesxPath = sessions[0];
+    return { root: normalizeSlashes(root), projectJsonPath: projectJsonPath ? normalizeSlashes(projectJsonPath) : "", sesxPath: sesxPath };
+  }
+
+  // Seslendirmenden gelen paketi açar: .zip (yanına çıkarır), klasör, .sesx ya da project.json.
+  async function openPackageAsync(inputPath, options) {
+    options = options || {};
+    var modules = getNodeModules();
+    if (!modules) throw new Error("Node.js erişimi yok.");
+    if (!inputPath || !modules.fs.existsSync(inputPath)) throw new Error("Seçilen dosya/klasör bulunamadı: " + normalizeSlashes(inputPath || ""));
+    var input = modules.path.resolve(String(inputPath));
+    var st = modules.fs.statSync(input);
+    var ext = modules.path.extname(input).toLowerCase();
+    var searchDir = null, extractedTo = "";
+
+    if (st.isDirectory()) {
+      searchDir = input;
+    } else if (ext === ".zip") {
+      var base = modules.path.join(modules.path.dirname(input), modules.path.basename(input, modules.path.extname(input)));
+      var dest = base;
+      if (modules.fs.existsSync(dest)) {
+        if (findPackageRoot(dest, modules, 2)) {
+          searchDir = dest; // daha önce çıkarılmış; aynısını kullan (mixçinin yaptığı işler kaybolmasın)
+        } else {
+          dest = base + "_" + timestampForFolder();
+        }
+      }
+      if (!searchDir) {
+        if (options.onProgress) options.onProgress({ phase: "extract" });
+        await extractZipAsync(input, dest);
+        extractedTo = normalizeSlashes(dest);
+        searchDir = dest;
+      }
+    } else if (ext === ".sesx") {
+      searchDir = modules.path.dirname(input);
+    } else if (ext === ".json") {
+      var metaParent = modules.path.dirname(input);
+      searchDir = META_DIR_NAMES.indexOf(modules.path.basename(metaParent).toLowerCase()) >= 0 ? modules.path.dirname(metaParent) : metaParent;
+    } else {
+      throw new Error("Desteklenmeyen dosya. Seslendirmenden gelen .zip paketini seç.");
+    }
+
+    var root = findPackageRoot(searchDir, modules, 2);
+    if (!root) {
+      var noProj = new Error("Bu pakette Odium proje dosyası yok (.odium/project.json). Seslendirmenin panelden 'Mixçiye gönder' ile oluşturduğu zip'i seç.");
+      noProj.code = "NO_PROJECT";
+      throw noProj;
+    }
+    var info = describePackageRoot(root, modules);
+    if (ext === ".sesx") info.sesxPath = normalizeSlashes(input);
+    info.extractedTo = extractedTo;
+    return info;
+  }
+
+  // --- SESLENDİRMEN: mixçi paketi ---
+  // 1) preparePackage: hazırlık klasörü + Audition'ın session kopyasını yazacağı yol.
+  // 2) (host) AU_exportSessionCopy: Audition session'ı referans verdiği TÜM medyayla kopyalar.
+  // 3) finalizePackageAsync: proje verisini ekler, doğrular, zip'ler, hazırlığı siler.
+
+  function preparePackage(project, sessionPath) {
+    var modules = getNodeModules();
+    if (!modules) throw new Error("Node.js erişimi yok.");
+    if (!sessionPath) throw new Error("Session yolu yok.");
+    var sessionDir = modules.path.dirname(String(sessionPath));
+    var sessionName = modules.path.basename(String(sessionPath), modules.path.extname(String(sessionPath)));
+    var stamp = timestampForFolder();
+    var stagingDir = modules.path.join(sessionDir, META_DIR, "paket_" + stamp);
+    removeTreeSync(stagingDir, modules);
+    ensureDirSync(stagingDir, modules);
+    return {
+      sessionName: sessionName,
+      stamp: stamp,
+      stagingDir: normalizeSlashes(stagingDir),
+      sesxTarget: normalizeSlashes(modules.path.join(stagingDir, sessionName + ".sesx")),
+      zipPath: normalizeSlashes(modules.path.join(sessionDir, safeFileName(sessionName) + "_Odium_" + stamp + ".zip"))
+    };
+  }
+
+  function sesxMediaReferences(sesxPath, modules) {
+    var txt = "";
+    try { txt = modules.fs.readFileSync(sesxPath, "utf8"); } catch (e) { return []; }
+    var out = [];
+    var re = /<file\b[^>]*\brelativePath="([^"]*)"/g;
+    var m;
+    while ((m = re.exec(txt))) out.push(decodeXmlAttribute(m[1]));
+    return out;
+  }
+
+  function packageReadme(project, sessionName) {
+    return [
+      "ODIUM AUDITION PLUGIN - MIXCI PAKETI",
+      "====================================",
+      "",
+      "Proje : " + (project.projectName || "-"),
+      "Replik: " + project.lines.length,
+      "Olusturma: " + new Date().toLocaleString(),
+      "",
+      "MIXCI ICIN:",
+      "1) Bu zip'i ACMADAN birakabilirsin; Audition'da Odium panelini ac,",
+      "   'Mixci' > 'Paketi ac' ile bu zip'i sec. Panel zip'i acar ve",
+      "   " + sessionName + ".sesx session'ini Audition'da acar.",
+      "2) Mixini yap. Sonra panelde 'Mixdown al ve bol' de.",
+      "3) 'Export et' ile dosyalar ORIJINAL ISIMLERIYLE cikar.",
+      "",
+      "Klasorler:",
+      "  " + sessionName + ".sesx          -> Audition session",
+      "  " + sessionName + "_CopiedFiles/  -> session'in tum sesleri",
+      "  .odium/                  -> panel verisi (silme)",
+      ""
+    ].join("\r\n");
+  }
+
+  async function finalizePackageAsync(project, stage, options) {
+    options = options || {};
+    var modules = getNodeModules();
+    if (!modules) throw new Error("Node.js erişimi yok.");
+    var progress = typeof options.onProgress === "function" ? options.onProgress : function () {};
+    var stagingDir = stage.stagingDir;
+    if (!modules.fs.existsSync(stage.sesxTarget)) throw new Error("Audition session kopyası bulunamadı: " + stage.sesxTarget);
+
+    // Audition'ın kopyayla birlikte yazdığı yedek ve peak dosyaları pakete gerekmez.
+    removeTreeSync(modules.path.join(stagingDir, "Backup"), modules);
+    var copiedDirName = stage.sessionName + "_CopiedFiles";
+    if (!modules.fs.existsSync(modules.path.join(stagingDir, copiedDirName))) {
+      var entries = modules.fs.readdirSync(stagingDir);
+      for (var d = 0; d < entries.length; d++) if (/_CopiedFiles$/i.test(entries[d])) copiedDirName = entries[d];
+    }
+    var mediaFiles = listFilesRecursive(modules.path.join(stagingDir, copiedDirName), modules);
+    for (var pk = 0; pk < mediaFiles.length; pk++) {
+      if (/\.pkf$/i.test(mediaFiles[pk].path)) { try { modules.fs.unlinkSync(mediaFiles[pk].path); } catch (ePk) {} }
+    }
+    mediaFiles = mediaFiles.filter(function (f) { return !/\.pkf$/i.test(f.path); });
+
+    var packaged = clone(project);
+    delete packaged.loadedFromPath;
+    delete packaged.stalePathsDropped;
+    delete packaged.lastMixSplitPlan;
+    delete packaged.lastMixSplitScript;
+    delete packaged.lastMixSplitVerification;
+    delete packaged.lastExport;
+    delete packaged.lastExportPlan;
+    delete packaged.lastFfmpegExportScript;
+    delete packaged.lastExportVerification;
+    packaged.projectRootPath = "";
+    packaged.packageRootPath = "";
+    packaged.exportOutputDir = "";
+    packaged.folders = packaged.folders || {};
+    packaged.folders.metadata = META_DIR;
+    packaged.sessionFile = stage.sessionName + ".sesx";
+    packaged.app = APP_NAME;
+    packaged.appVersion = APP_VERSION;
+    packaged.packagedAt = new Date().toISOString();
+    packaged.levelMatchOriginal = true;
+
+    // Düzey eşitleme referansı: orijinal, Audition'ın kopyaladığı klasörde zaten var.
+    // Adı çakışan ya da session'da olmayan orijinaller .odium/originals'a kopyalanır.
+    var nameCount = {};
+    for (var n = 0; n < packaged.lines.length; n++) {
+      var nk = String(packaged.lines[n].originalName || "").toLowerCase();
+      nameCount[nk] = (nameCount[nk] || 0) + 1;
+    }
+    var fromSession = 0, copied = 0, missingOriginals = [], copyJobs = [];
+    for (var i = 0; i < packaged.lines.length; i++) {
+      var line = packaged.lines[i];
+      var srcLine = project.lines[i];
+      var nm = String(line.originalName || "");
+      var inCopied = modules.path.join(stagingDir, copiedDirName, nm);
+      if (nm && nameCount[nm.toLowerCase()] === 1 && modules.fs.existsSync(inCopied)) {
+        line.originalRelativePath = copiedDirName + "/" + nm;
+        fromSession++;
+      } else {
+        var resolved = resolveExistingPath(project, srcLine.originalRelativePath, srcLine.originalAbsolutePath, modules);
+        if (resolved.exists) {
+          var rel = META_DIR + "/originals/" + line.lineId + "__" + safeFileName(nm || "original.wav");
+          copyJobs.push({ from: resolved.path, to: modules.path.join(stagingDir, rel) });
+          line.originalRelativePath = rel;
+          copied++;
+        } else {
+          line.originalRelativePath = null;
+          missingOriginals.push(nm || line.lineId);
+        }
+      }
+      line.originalAbsolutePath = null;
+      for (var t = 0; t < (line.takes || []).length; t++) {
+        var tk = line.takes[t];
+        if (tk.liveFilePath) {
+          var liveName = modules.path.basename(String(tk.liveFilePath));
+          if (modules.fs.existsSync(modules.path.join(stagingDir, copiedDirName, liveName))) tk.packagedFilePath = copiedDirName + "/" + liveName;
+          tk.liveFilePath = null;
+        }
+      }
+    }
+    if (copyJobs.length) {
+      ensureDirSync(modules.path.join(stagingDir, META_DIR, "originals"), modules);
+      await mapWithConcurrency(copyJobs, 4, function (job) { return copyFileAsync(modules, job.from, job.to, options); });
+    }
+
+    var metaDir = ensureDirSync(modules.path.join(stagingDir, META_DIR), modules);
+    modules.fs.writeFileSync(modules.path.join(metaDir, "project.json"), JSON.stringify(packaged, null, 2), "utf8");
+    modules.fs.writeFileSync(modules.path.join(metaDir, "export-presets.json"), JSON.stringify({ activePreset: packaged.exportPreset, presets: getAllExportPresets() }, null, 2), "utf8");
+    modules.fs.writeFileSync(modules.path.join(stagingDir, "OKU_BENI.txt"), "\ufeff" + packageReadme(packaged, stage.sessionName), "utf8");
+
+    // Session'ın referans verdiği her dosya pakette mi?
+    var refs = sesxMediaReferences(stage.sesxTarget, modules);
+    var missingMedia = [];
+    for (var m = 0; m < refs.length; m++) {
+      if (refs[m] && !modules.fs.existsSync(modules.path.join(stagingDir, refs[m]))) missingMedia.push(refs[m]);
+    }
+
+    progress({ phase: "zip" });
+    var zip = await zipDirectoryAsync(stagingDir, stage.zipPath, options);
+    if (!options.keepStaging) {
+      try { removeTreeSync(stagingDir, modules); } catch (eRm) {}
+    }
+    return {
+      zipPath: zip.zipPath,
+      sizeBytes: zip.sizeBytes,
+      lineCount: packaged.lines.length,
+      mediaCount: mediaFiles.length,
+      originalsFromSession: fromSession,
+      originalsCopied: copied,
+      missingOriginals: missingOriginals,
+      missingMedia: missingMedia
+    };
+  }
+
   function createDownload(project) {
     var blob = new Blob([JSON.stringify(project, null, 2)], { type: "application/json" });
     var a = document.createElement("a");
@@ -4732,6 +5858,7 @@
     resolveSessionFilePath: resolveSessionFilePath,
     waitForFileStable: waitForFileStable,
     revealFolder: revealFolder,
+    revealFile: revealFile,
     pickFolderDialog: pickFolderDialog,
     pickFileDialog: pickFileDialog,
     attachTakeFiles: attachTakeFiles,
@@ -4755,6 +5882,25 @@
     setLiveTakeForLine: setLiveTakeForLine,
     applyLiveBoundariesFromSession: applyLiveBoundariesFromSession,
     getSelectedTake: getSelectedTake,
+    boundsTakeForLine: boundsTakeForLine,
+    findLineById: findLineById,
+    readAudioDuration: readAudioDuration,
+    readAudioHeaderDuration: readAudioHeaderDuration,
+    resolveFfmpegPath: resolveFfmpegPath,
+    splitMixAsync: splitMixAsync,
+    pruneOldMixdowns: pruneOldMixdowns,
+    exportLinesAsync: exportLinesAsync,
+    findSessionProject: findSessionProject,
+    openPackageAsync: openPackageAsync,
+    preparePackage: preparePackage,
+    finalizePackageAsync: finalizePackageAsync,
+    zipDirectoryAsync: zipDirectoryAsync,
+    extractZipAsync: extractZipAsync,
+    removeTreeSync: removeTreeSync,
+    metaDirName: metaDirName,
+    META_DIR: META_DIR,
+    APP_VERSION: APP_VERSION,
+    APP_NAME: APP_NAME,
     createDownload: createDownload,
     createExportPreset: createExportPreset,
     getAllExportPresets: getAllExportPresets,

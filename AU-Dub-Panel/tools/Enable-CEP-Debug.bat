@@ -1,6 +1,6 @@
 @echo off
 REM ============================================================
-REM  AU Dub Panel / Odium Studio - CEP debug modunu acar.
+REM  Odium Audition Plugin - CEP debug modunu acar.
 REM  Imzasiz uzantilarin yuklenmesine izin verir.
 REM  Cift tikla, sonra Audition'i TAMAMEN kapatip yeniden ac.
 REM  (Yonetici gerekmez; sadece HKCU yazar.)
@@ -14,6 +14,6 @@ for %%V in (7 8 9 10 11 12 13 14 15) do (
 
 echo.
 echo Bitti. Simdi Audition'i tamamen kapatip yeniden acin.
-echo Sonra: Window ^> Extensions ^> AU Dub Panel
+echo Sonra: Window ^> Extensions ^> Odium Audition Plugin
 echo.
 pause

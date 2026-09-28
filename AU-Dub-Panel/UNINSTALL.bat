@@ -1,13 +1,12 @@
 @echo off
 setlocal EnableExtensions
-title Odium Studio - Audition Plugini Kaldir
-set "DEST=%APPDATA%\Adobe\CEP\extensions\AU-Dub-Panel"
-echo Kaldiriliyor: %DEST%
-if exist "%DEST%" (
-  rmdir /S /Q "%DEST%"
-  echo Silindi.
-) else (
-  echo Zaten yok.
+title Odium Audition Plugin - Kaldir
+set "EXT=%APPDATA%\Adobe\CEP\extensions"
+for %%D in ("%EXT%\OdiumAuditionPlugin" "%EXT%\AU-Dub-Panel") do (
+  if exist %%D (
+    rmdir /S /Q %%D
+    echo Silindi: %%~D
+  )
 )
 echo Audition'i yeniden baslat.
 echo.

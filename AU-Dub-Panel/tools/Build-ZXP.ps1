@@ -1,11 +1,11 @@
 # ============================================================
-#  Build-ZXP.ps1  -  Odium Studio / AU Dub Panel imzali .zxp uretir.
+#  Build-ZXP.ps1  -  Odium Audition Plugin imzali .zxp uretir.
 #
 #  KULLANIM (gelistirici tarafinda, BIR KEZ):
 #    1. ZXPSignCmd.exe'yi indir (Adobe-CEP/CEP-Resources, "ZXPSignCMD" klasoru)
 #       ve bu tools/ klasorunun icine koy. (veya -ZXPSignCmd ile yolunu ver)
 #    2. PowerShell'de:  powershell -ExecutionPolicy Bypass -File tools\Build-ZXP.ps1
-#    3. Cikti: dist\OdiumStudio_AU_Dub_Panel.zxp
+#    3. Cikti: dist\OdiumAuditionPlugin.zxp
 #
 #  Bu .zxp KENDI imzali (self-signed). Karsi tarafta DEBUG MODU GEREKMEZ;
 #  bir ZXP yukleyiciyle (Anastasiy's Extension Manager / ZXPInstaller / Exman) kurulur.
@@ -19,7 +19,7 @@ $ErrorActionPreference = "Stop"
 $root  = Split-Path -Parent $PSScriptRoot          # repo koku (tools'un ust klasoru)
 $dist  = Join-Path $root "dist"
 $stage = Join-Path $dist "stage"
-$zxp   = Join-Path $dist "OdiumStudio_AU_Dub_Panel.zxp"
+$zxp   = Join-Path $dist "OdiumAuditionPlugin.zxp"
 $cert  = Join-Path $dist "odium-cert.p12"
 
 # ZXPSignCmd bul

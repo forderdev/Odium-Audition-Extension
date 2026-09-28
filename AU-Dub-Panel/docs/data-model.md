@@ -1,6 +1,6 @@
-# AU Dub Panel Data Model v0.4.0
+# Odium Audition Plugin - Veri Modeli
 
-Ana proje hafızası `.audub/project.json` içinde tutulur.
+Ana proje hafızası `.odium/project.json` içinde tutulur (v1.x paketlerinde `.audub/project.json`).
 
 ## Line
 

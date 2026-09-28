@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<ExtensionManifest Version="7.0" ExtensionBundleId="com.au.dub.panel" ExtensionBundleVersion="1.4" ExtensionBundleName="AU Dub Panel" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.odium.audition.plugin" ExtensionBundleVersion="2.0" ExtensionBundleName="Odium Audition Plugin" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <ExtensionList>
-    <Extension Id="com.au.dub.panel" Version="1.4" />
+    <Extension Id="com.odium.audition.plugin" Version="2.0" />
   </ExtensionList>
 
   <ExecutionEnvironment>
@@ -18,7 +18,7 @@
   </ExecutionEnvironment>
 
   <DispatchInfoList>
-    <Extension Id="com.au.dub.panel">
+    <Extension Id="com.odium.audition.plugin">
       <DispatchInfo>
         <Resources>
           <MainPath>./client/index.html</MainPath>
@@ -35,15 +35,15 @@
         </Lifecycle>
         <UI>
           <Type>Panel</Type>
-          <Menu>AU Dub Panel</Menu>
+          <Menu>Odium Audition Plugin</Menu>
           <Geometry>
             <Size>
-              <Width>420</Width>
-              <Height>720</Height>
+              <Width>400</Width>
+              <Height>760</Height>
             </Size>
             <MinSize>
-              <Width>360</Width>
-              <Height>560</Height>
+              <Width>320</Width>
+              <Height>480</Height>
             </MinSize>
           </Geometry>
         </UI>

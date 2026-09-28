@@ -2,46 +2,33 @@
 <html lang="tr">
 <head>
   <meta charset="utf-8" />
-  <title>Odium Studio - Audition Plugini</title>
+  <title>Odium Audition Plugin</title>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="stylesheet" href="./css/fonts.css" />
   <link rel="stylesheet" href="./css/styles.css" />
   <script src="./lib/CSInterface.js"></script>
 </head>
 <body>
 
-  <!-- ===== inline ikon seti (tek aile, tutarlı stroke) ===== -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
-    <symbol id="ico-mic" viewBox="0 0 24 24">
-      <rect x="9" y="3" width="6" height="11" rx="3"/>
-      <path d="M6 11a6 6 0 0 0 12 0"/><path d="M12 17v4"/><path d="M9 21h6"/>
-    </symbol>
-    <symbol id="ico-sliders" viewBox="0 0 24 24">
-      <path d="M5 21v-7"/><path d="M5 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/>
-      <path d="M19 21v-5"/><path d="M19 12V3"/><path d="M3 14h4"/><path d="M10 8h4"/><path d="M17 16h4"/>
-    </symbol>
-    <symbol id="ico-folder" viewBox="0 0 24 24">
-      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
-    </symbol>
-    <symbol id="ico-file" viewBox="0 0 24 24">
-      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>
-    </symbol>
-    <symbol id="ico-wave" viewBox="0 0 24 24">
-      <path d="M3 12h2l2-6 4 16 3-12 2 5h5"/>
-    </symbol>
-    <symbol id="ico-back" viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6"/></symbol>
+    <symbol id="odium-mark" viewBox="168 60 340 544"><path d="M354.85,290.28c0-2.95,4.51-5.34,7.74-5.34,12.98.02,42.17,1.78,64.54,17.35,28.72,20,23.85,60.44,23.85,60.44,0,0-2.43,43.56-42.84,46.22s-83.52-16-83.52-16c0,0-47.91-16.44-54.73,18.22-5.6,28.48,32.98,37.16,46.76,39.35,2.79.44,4.84,2.65,4.84,5.24v17.48c0,3.55-3.28,6.36-7.16,6.14-19.72-1.15-74.82-7.74-89.38-45.54-18.17-47.18,17.53-72.66,17.53-72.66,0,0,30.33-28.68,93.62-2.45,63.28,26.22,66.69,1.33,66.69,1.33,0,0,12.7-26.88-42.97-41.03-2.94-.75-4.98-3.21-4.98-5.99v-22.77Z"/><path d="M354.01,460.82c.05-2.93,3.26-4.93,6.27-3.92,16.06,5.4,52.17,22.18,38.13,65.4-13.28,40.88-79.77,44.46-115.42,43.32-1.04-.03-1.04-1.44,0-1.49,30.05-1.36,87.68-10.14,92.05-45.55,1.15-9.33,1.25-18.86-5.19-26.19-2.74-3.12-6.54-6.06-11.79-8.17-2.7-1.09-4.4-3.56-4.36-6.25l.3-17.16Z"/><path d="M330.89,402.58c3.46,1.52,8.81,3.58,14.46,4.73,1.63.33,2.8,1.62,2.81,3.14l1.27,128.43c.02,2.14-1.24,3.11-3.3,4.13-4.23,2.1-11.5,5.49-15.98,6.35-1.67.32-3.23-.87-3.23-2.43v-142.08c0-1.87,2.14-3.08,3.98-2.28Z"/><path d="M330.82,571.11c3.47-.28,8.72-1.26,14.11-2.89,2.23-.68,4.54.83,4.54,2.98v11.48c0,4.22-1.78,8.34-5.14,11.23-3.12,2.69-7.46,4.23-12.41-.11-3.42-3-5.21-7.24-5.21-11.58v-6.88c0-2.14,1.78-4.03,4.11-4.22Z"/><path d="M425.73,119.04s22.29-1.21,47.31,7.06c13.97,4.61,18.91,7.47,24.11,11.22,1.51,1.09,2.3,3.25,1.11,2.64-5.77-2.96-16.97-9.16-23.9-9.85-.68-.07-1.23-.08.44,1.7,2.34,2.5,7.07,6.01,5.81,14.74-.11.74-1.44.5-1.47-.24-.07-2.19-.88-6.21-5.2-10.1-12.35-11.11-34.81-17.49-48.21-17.15"/><path d="M465.63,99.76c-8.06-4.25-28.08-14.92-30.5-17.23-2.54-2.43-7.39-6.14-13.27-7.55-8.96-2.15-18.26-2.88-27.51-2.34-7.23.42-15.67,1.3-18.35,2.66-3.65,1.85-64.69-9.66-107.05,4.12-42.35,13.78-61.39,37.44-61.39,37.44,0,0-22.34,21.82-27.53,62.19-.19,1.51-.36,2.99-.51,4.45-3.47,33.7,10.22,67.06,37.58,89.9.23.19.46.38.69.57,25.11,20.71,49.37,32.5,95.78,40.88,2.64.48,5.1-1.37,5.1-3.83v-22.29c0-2.49-1.83-4.68-4.47-5.33-21.64-5.29-99.44-26.71-84.4-103.31,11.68-59.51,61.1-66.5,77.4-70.33,4.22-.99,11.46-1.3,15.33-1.67,11.15-1.05,30.56-1.68,36.92,1.87,8.76,4.89,1.95,5.85,21.91,12.96,19.96,7.11,46.4,9.53,56.76,12.84,5.64,1.8,8.91,4.26,12.57,2.57,2.17-1,8.08-9.17,5.94-10.23-3.42,2.38-9.98,2.14-15.07-.45-.55-.28-1.01-.61-1.39-.97-1.99-1.91-4.46-3.33-7.31-3.75l-.43-.06c-11.38-1.67-16.05-4.79-27.74-4.91-7.05-.08-1.94-4.69,5.11-4.61,9.94.11,8.81-3.9,18.42-1.61,9.2,2.2,12.7,5.62,20.93.92,3.71-2.12,8.68-2.81,11.03.59.51.74.68,2.04.6,2.9,7.96-1.35,10.02-5,10.08-8.32.06-3.35-2.06-6.42-5.23-8.09ZM425.91,91.52c-11.56-.02-16.63,2.03-27.05-5.74-.83-.62-.61-2.1.46-2.14,12.89-.5,16.83,2.57,26.92,7.02.48.21.58.86-.34.86Z"/><path d="M456.63,128.11c.77.3-.54-.27,0,0h0Z"/><path d="M327.59,351.18l12.68,4.69c2.81,1.04,5.88-.85,5.88-3.62v-71.97c0-1.9,1.5-3.53,3.56-3.85,14.2-2.21,69.11-8.54,63.78-86.49-.24-3.52-3.44-6.27-7.3-6.27h0c-5.27-.06-8.94,3.67-8.92,8.19.09,23.06-3.64,67.88-59.88,72.48,0,0-60.63,3.34-58.66-73.03.11-4.18-3.53-7.64-8.11-7.64h0c-5.24,0-9.53,3.81-9.66,8.59-.52,20.45.92,71.29,60.68,84.3,1.92.42,3.28,1.99,3.28,3.79v67.21c0,1.59,1.06,3.02,2.67,3.62Z"/><path d="M360.83,212.81c-7.54,0-7.67-10,0-10,4.35,0,8.69-.19,13.03-.19,1.46,0,2.64-1.05,2.64-2.32v-6.45c0-1.34-1.3-2.39-2.84-2.31-4.26.21-8.52-.03-12.84-.07-7.41-.06-7.4-10.24,0-10.19,4.02.03,7.44.03,11.78.03,2.14,0,3.89-1.51,3.89-3.38v-6.09c0-1.29-1.21-2.33-2.7-2.32-4.45.05-8.91.11-13.36.05-7.41-.1-7.4-10.1,0-10,3.99.05,7.98,0,11.97-.04,2.26-.03,4.09-1.63,4.09-3.6v-1c0-18.98-17.7-34.37-39.53-34.37h0c-21.83,0-39.53,15.39-39.53,34.37v.73c0,1.98,1.84,3.6,4.13,3.6s4.83.03,6.99.07c.25-.03-.25,0,0,0,.71,0,1.6.06,2.31.05,1.37-.03,2.06-.03,3.18.13,1.45.22,2.67,1.27,3.44,2.3.84,1.14.91,2.57.58,3.85-.31,1.19-1.45,2.38-2.64,2.99-.49.25-.99.4-1.5.5-.6.19-1.28.29-2.04.29-3.92-.02-7.84-.15-11.75-.17-1.48,0-2.69,1.05-2.69,2.34v7.2c0,1.32,1.26,2.38,2.77,2.33h0c3.75-.11,7.31.05,11.07.04,4.18-.02,6.47,2.02,6.47,4.7,0,2.9-2.29,5.31-5.4,5.31-4.4,0-6.35-.04-10.75-.08h-1.47c-1.49-.03-2.7,1.02-2.7,2.31v6.96c0,1.27,1.18,2.31,2.64,2.32,3.97.04,7.93.08,11.93.08,3.19,0,5.75,2.47,5.75,5,0,2.87-2.66,4.77-5.75,5-3.71.28-7.4.1-11.1-.02-1.89-.06-3.46,1.26-3.46,2.91v.31c.56,20.63,17.7,33.92,39.53,33.92h0c21.83,0,39.53-15.39,39.53-34.37h0c0-1.63-1.52-2.94-3.39-2.93-4.09.02-8.18.19-12.28.19Z"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0"/><path d="M12 17v4"/><path d="M9 21h6"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M5 21v-7"/><path d="M5 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M19 21v-5"/><path d="M19 12V3"/><path d="M3 14h4"/><path d="M10 8h4"/><path d="M17 16h4"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></symbol>
   </svg>
 
   <!-- ============ GİRİŞ ============ -->
-  <section id="loginGate" class="loginGate" aria-label="Giriş">
-    <form id="loginForm" class="loginCard" autocomplete="off">
-      <div class="loginBrand">
-        <span class="brand-mark" aria-hidden="true">
-          <span class="bar"></span><span class="bar"></span><span class="bar"></span><span class="bar"></span>
-        </span>
-        <span>Odium Studio</span>
-      </div>
-      <h1 class="loginTitle">Yetkili giriş</h1>
-      <p class="loginLead">Devam etmek için kullanıcı bilgilerini gir.</p>
+  <section id="loginGate" class="gate" aria-label="Giriş">
+    <form id="loginForm" class="gate-card" autocomplete="off">
+      <svg class="gate-mark" aria-hidden="true"><use href="#odium-mark"/></svg>
+      <span class="overline" lang="en">Odium Audition Plugin</span>
+      <h1 class="gate-title">Giriş yap</h1>
       <label class="field">
         <span class="field-label">Kullanıcı adı</span>
         <input id="loginUser" class="input" type="text" spellcheck="false" autocomplete="off" />
@@ -50,353 +37,198 @@
         <span class="field-label">Şifre</span>
         <input id="loginPass" class="input" type="password" autocomplete="off" />
       </label>
-      <label class="rememberRow">
+      <label class="check">
         <input id="loginRemember" type="checkbox" />
         <span>Beni hatırla</span>
       </label>
       <button id="loginSubmit" class="btn btn-primary block" type="submit">Giriş</button>
-      <div id="loginError" class="loginError" role="alert" aria-live="polite"></div>
-      <button id="loginUpdateBtn" class="updateBtn loginUpdate hidden" type="button">⟳ Güncelle</button>
+      <div id="loginError" class="gate-error" role="alert" aria-live="polite"></div>
+      <button id="loginUpdateBtn" class="btn btn-secondary block hidden" type="button">Güncelle</button>
     </form>
   </section>
 
   <div id="mainApp" class="app">
 
-    <!-- ============ ÜST BAR ============ -->
     <header class="topbar">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true">
-          <span class="bar"></span><span class="bar"></span><span class="bar"></span><span class="bar"></span>
-        </span>
-        <span class="brand-text">
-          <span class="brand-name">Odium&nbsp;Studio</span>
-          <span class="brand-sub">Audition Plugini</span>
-        </span>
+        <svg class="brand-mark" aria-hidden="true"><use href="#odium-mark"/></svg>
+        <span class="brand-name">Odium <span class="brand-sub">Audition</span></span>
       </div>
       <div class="topbar-end">
-        <button id="updateBtn" class="updateBtn hidden" type="button">⟳ Güncelle</button>
-        <span class="ver">v1.4</span>
-        <span id="statusPill" class="pill">Hazır</span>
+        <button id="updateBtn" class="chip-btn hidden" type="button">Güncelle</button>
+        <span id="appVersion" class="ver">v2.0</span>
       </div>
     </header>
 
+    <div id="statusBar" class="status" data-state="idle" role="status" aria-live="polite">
+      <span class="status-dot" aria-hidden="true"></span>
+      <span id="statusText" class="status-text">Hazır</span>
+    </div>
+
     <!-- ============ ROL SEÇİMİ ============ -->
-    <section id="roleChooser" class="rolechooser">
-      <h1 class="rc-title">Nasıl çalışacaksın?</h1>
-      <p class="rc-sub">Rolünü seç, yalnız sana ait adımları görürsün.</p>
-      <div class="rc-grid">
-        <button id="roleVoiceBtn" class="rolecard" type="button">
-          <span class="rolecard-ic"><svg class="ico"><use href="#ico-mic"/></svg></span>
-          <span class="rolecard-body">
-            <span class="rolecard-name">Seslendirme Sanatçısı</span>
-            <span class="rolecard-desc">Orijinalleri diz, kaydını al, eşle, gönder</span>
+    <section id="roleChooser" class="view">
+      <span class="overline">Başla</span>
+      <h1 class="view-title">Bugün ne yapıyorsun?</h1>
+      <div class="roles">
+        <button id="roleVoiceBtn" class="role" type="button">
+          <svg class="role-ic" aria-hidden="true"><use href="#i-mic"/></svg>
+          <span class="role-body">
+            <span class="role-name">Seslendiriyorum</span>
+            <span class="role-desc">Orijinalleri diz, kaydını al, mixçiye gönder</span>
           </span>
-          <span class="rolecard-go">Başla →</span>
+          <svg class="role-go" aria-hidden="true"><use href="#i-arrow"/></svg>
         </button>
-        <button id="roleMixerBtn" class="rolecard" type="button">
-          <span class="rolecard-ic"><svg class="ico"><use href="#ico-sliders"/></svg></span>
-          <span class="rolecard-body">
-            <span class="rolecard-name">Mixçi</span>
-            <span class="rolecard-desc">Projeyi yükle, mixini böl, export et</span>
+        <button id="roleMixerBtn" class="role" type="button">
+          <svg class="role-ic" aria-hidden="true"><use href="#i-sliders"/></svg>
+          <span class="role-body">
+            <span class="role-name">Mixliyorum</span>
+            <span class="role-desc">Paketi aç, mixdown al, orijinal isimlerle teslim et</span>
           </span>
-          <span class="rolecard-go">Başla →</span>
+          <svg class="role-go" aria-hidden="true"><use href="#i-arrow"/></svg>
         </button>
       </div>
+      <p class="fine">Audition'da önce bir <b>Multitrack Session</b> aç ya da oluştur (File &gt; New &gt; Multitrack Session).</p>
     </section>
 
-    <!-- ============ SESLENDİRMEN ============ -->
-    <div id="voicePanel" class="panel hidden">
-      <div class="panel-head">
-        <span class="panel-tag"><svg class="ico"><use href="#ico-mic"/></svg> Seslendirme Sanatçısı</span>
-        <button id="voBackBtn" class="btn-ghost sm" type="button"><svg class="ico"><use href="#ico-back"/></svg> rol değiştir</button>
+    <!-- ============ ROL GÖRÜNÜMÜ (ortak başlık) ============ -->
+    <section id="roleView" class="view hidden">
+      <div class="view-head">
+        <button id="backBtn" class="link-btn" type="button"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg><span id="roleLabel">Rol</span></button>
       </div>
 
-      <ol class="stepper">
-        <li class="step">
-          <span class="step-no">1</span>
-          <div class="step-card">
-            <h3 class="step-title">Orijinal sesleri Audition'a diz</h3>
-            <p class="step-hint">Orijinal ses klasörünü seç (alt klasörler de taranır). Panel sesleri sıralayıp açık multitrack session'ın 1. track'ine dizer. <b>Audition'da boş bir Multitrack session açık olmalı.</b></p>
-            <div class="pickrow">
-              <button id="voPickOriginalsBtn" class="btn-ghost sm" type="button"><svg class="ico"><use href="#ico-folder"/></svg> Seç…</button>
-              <input id="voOriginalPathInput" class="input pickinput" type="text" placeholder="Klasör yolu (seç ya da elle yapıştır)" />
-            </div>
-            <button id="voPlaceOriginalsBtn" class="btn btn-primary block" type="button">Orijinalleri Track 1'e Diz</button>
-          </div>
-        </li>
-
-        <li class="step">
-          <span class="step-no">2</span>
-          <div class="step-card">
-            <h3 class="step-title">Kaydını al ve eşle</h3>
-            <p class="step-hint">Audition'da 2. track'e her replik için kaydını yap (orijinalin altına). Sonra eşle, panel kayıtları üstlerindeki orijinallerle bağlar.</p>
-            <label class="field">
-              <span class="field-label">Eşleme yöntemi</span>
-              <select id="voAlignMode" class="select">
-                <option value="position">Pozisyona göre (üstteki orijinalle hizalı) - önerilen</option>
-                <option value="order">Sıraya göre (1. kayıt, 1. replik)</option>
-              </select>
-            </label>
-            <button id="voAlignTakesBtn" class="btn btn-primary block" type="button">Kayıtları Eşle</button>
-            <button id="voReplaceTakeBtn" class="btn-ghost block" type="button">Bir repliğin take'ini elle düzelt…</button>
-          </div>
-        </li>
-
-        <li class="step">
-          <span class="step-no">3</span>
-          <div class="step-card">
-            <h3 class="step-title">Projeyi mixçiye gönder</h3>
-            <p class="step-hint">Proje kaydedilir, paket .sesx'in klasöründe oluşturulur, .sesx ile birlikte zip'lenir ve klasör açılır. Zip'i mixçiye gönder.</p>
-            <button id="voSendToMixerBtn" class="btn btn-primary block" type="button">Paketle + .sesx ile Zip'le</button>
-          </div>
-        </li>
-      </ol>
-
-      <details class="adv secret">
-        <summary class="adv-sum">Gelişmiş (seslendirmen)</summary>
-        <div class="adv-body">
-          <p class="step-hint">Hazır take dosyaların varsa klasörle bağla, ya da diskteki take'leri topla.</p>
-          <button id="voAttachFromFolderBtn" class="btn-ghost block" type="button">Take Klasöründen Bağla…</button>
-          <button id="voAutoAttachBtn" class="btn-ghost block" type="button">Take'leri Diskten Toparla</button>
-          <button id="voHealthBtn" class="btn-ghost block" type="button">Proje Sağlık Kontrolü</button>
-        </div>
-      </details>
-    </div>
-
-    <!-- ============ MİXÇİ ============ -->
-    <div id="mixerPanel" class="panel hidden">
-      <div class="panel-head">
-        <span class="panel-tag"><svg class="ico"><use href="#ico-sliders"/></svg> Mixçi</span>
-        <button id="mxBackBtn" class="btn-ghost sm" type="button"><svg class="ico"><use href="#ico-back"/></svg> rol değiştir</button>
+      <div id="sessionBar" class="session" data-state="unknown">
+        <span class="session-label" lang="en">Session</span>
+        <span id="sessionName" class="session-name">Kontrol ediliyor…</span>
+        <button id="sessionRefreshBtn" class="icon-btn" type="button" title="Session'ı yeniden oku" aria-label="Session'ı yeniden oku"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg></button>
       </div>
 
-      <ol class="stepper">
-        <li class="step">
-          <span class="step-no">1</span>
-          <div class="step-card">
-            <h3 class="step-title">Projeyi yükle</h3>
-            <p class="step-hint">Seslendirmenden gelen paketteki <code>.audub/project.json</code> dosyasını seç.</p>
-            <div class="pickrow">
-              <button id="mxPickProjectBtn" class="btn-ghost sm" type="button"><svg class="ico"><use href="#ico-file"/></svg> Seç…</button>
-              <input id="mxProjectPathInput" class="input pickinput" type="text" placeholder="project.json yolu (seç ya da elle yapıştır)" />
-            </div>
-            <button id="mxLoadBtn" class="btn btn-primary block" type="button">Projeyi Yükle</button>
-
-            <details class="adv noproj">
-              <summary class="adv-sum">PROJECT.JSON'UM YOK!</summary>
-              <div class="adv-body">
-                <p class="step-hint">Sesler sana WAV olarak geldiyse: Audition'da <b>Track 1'e orijinaller</b> (isimleriyle), tam altındaki <b>Track 2'ye kayıtlar</b>. Panel track 2'yi track 1 ile eşler (isim track 1'den gelir). Bir repliğin kaydı delete-silence ile birden çok parçaya bölündüyse, o parçalar tek isim altında birleştirilir. Sonra mixdown'ı bu pozisyonlara göre böler.</p>
-                <div class="grid2">
-                  <label class="field"><span class="field-label">Orijinal track no</span>
-                    <input id="mxOrigTrack" class="input" type="number" min="1" value="1" /></label>
-                  <label class="field"><span class="field-label">Kayıt track no</span>
-                    <input id="mxRecTrack" class="input" type="number" min="1" value="2" /></label>
-                </div>
-                <label class="field"><span class="field-label">Çıktı klasörü</span></label>
-                <div class="pickrow">
-                  <button id="mxPosRootBtn" class="btn-ghost sm" type="button"><svg class="ico"><use href="#ico-folder"/></svg> Seç…</button>
-                  <input id="mxPosRootInput" class="input pickinput" type="text" placeholder="çıktıların kaydedileceği klasör (seç ya da elle gir)" />
-                </div>
-                <button id="mxBuildFromPosBtn" class="btn-ghost block" type="button">Audition'dan Pozisyonları Oku ve Eşle</button>
-              </div>
-            </details>
+      <!-- ---------- SESLENDİRMEN ---------- -->
+      <ol id="voiceSteps" class="steps hidden">
+        <li id="voStep1" class="step" data-state="ready">
+          <div class="step-head"><span class="step-no">01</span><h2 class="step-title">Orijinalleri diz</h2></div>
+          <p class="step-hint">Orijinal ses klasörünü seç. Sesler isme göre sıralanıp session'ın 1. track'ine aralıklı dizilir.</p>
+          <div class="pick">
+            <input id="voFolderInput" class="input" type="text" placeholder="Orijinal ses klasörü" spellcheck="false" />
+            <button id="voFolderBtn" class="btn btn-secondary" type="button">Seç</button>
           </div>
-        </li>
-
-        <li class="step">
-          <span class="step-no">2</span>
-          <div class="step-card">
-            <h3 class="step-title">Mixini böl</h3>
-            <p class="step-hint">Audition'da mixini bitir, TEK dosyaya mixdown/bounce et (sadece dub track'i). <b>Mixdown'ı session başından (0:00) al</b>, baştaki boşluk dahil; panel her sesi gerçek timeline konumundan keser. O dosyayı seç; panel kesim haritasına göre repliklere böler.</p>
-            <div class="pickrow">
-              <button id="mxPickMixBtn" class="btn-ghost sm" type="button"><svg class="ico"><use href="#ico-wave"/></svg> Seç…</button>
-              <input id="mxMixPathInput" class="input pickinput" type="text" placeholder="mixlenmiş tek dosya yolu (seç ya da elle yapıştır)" />
-            </div>
-            <label class="rememberRow" title="Mix bölündükten sonra her parçanın ortalama düzeyi eşleştiği orijinal sesin ortalama düzeyine çekilir. Tepe -1 dBFS'i aşmayacak şekilde korunur.">
-              <input id="mxLevelMatch" type="checkbox" checked />
-              <span>Mix sonrası parçaları orijinal düzeye eşitle</span>
-            </label>
-            <button id="mxSplitBtn" class="btn btn-primary block" type="button">Mix Dosyasını Yükle ve Böl</button>
-          </div>
-        </li>
-
-        <li class="step">
-          <span class="step-no">3</span>
-          <div class="step-card">
-            <h3 class="step-title">Orijinal isimlerle export et</h3>
-            <label class="field">
-              <span class="field-label">Export preset</span>
-              <select id="mxExportPreset" class="select"></select>
-            </label>
-            <div id="mxPresetDetails" class="chip-info">Preset seç.</div>
-            <label class="field"><span class="field-label">Çıkış klasörü</span></label>
-            <div class="pickrow">
-              <button id="mxChooseOutBtn" class="btn-ghost sm" type="button"><svg class="ico"><use href="#ico-folder"/></svg> Seç…</button>
-              <input id="mxOutDirInput" class="input pickinput" type="text" placeholder="boşsa proje / Audio/Exports" />
-            </div>
-            <button id="mxExportBtn" class="btn btn-primary block" type="button">Orijinal İsimlerle Toplu Export</button>
-          </div>
-        </li>
-      </ol>
-
-      <details class="adv secret">
-        <summary class="adv-sum">Gelişmiş (mixçi)</summary>
-        <div class="adv-body">
-          <button id="mxExportPlanBtn" class="btn-ghost block" type="button">Export Plan Kaydet</button>
-          <button id="mxFfmpegScriptBtn" class="btn-ghost block" type="button">FFmpeg Export Script Oluştur</button>
-          <button id="mxVerifyExportsBtn" class="btn-ghost block" type="button">Export Sonucu Doğrula</button>
-          <button id="mxVerifySplitBtn" class="btn-ghost block" type="button">Ayrılanları Doğrula ve Take Yap</button>
-          <button id="mxHealthBtn" class="btn-ghost block" type="button">Proje Sağlık Kontrolü</button>
-        </div>
-      </details>
-    </div>
-
-    <!-- ============ REPLİK LİSTESİ ============ -->
-    <section id="lineListCard" class="card hidden">
-      <div class="card-head"><h3>Replikler</h3></div>
-      <div id="summary" class="summary">Henüz proje yok.</div>
-      <ol id="lineList" class="linelist"></ol>
-    </section>
-
-    <!-- ============ GELİŞMİŞ / TAM PANEL (Konami) ============ -->
-    <details id="legacyPanel" class="adv legacy secret">
-      <summary class="adv-sum">Gelişmiş / Tam Panel - eski tüm araçlar</summary>
-      <div class="adv-body">
-
-        <div class="card">
-          <div class="card-head"><h3>1 · Proje Ayarı</h3></div>
-          <label class="field"><span class="field-label">Proje adı</span>
-            <input id="projectName" class="input" type="text" value="Game_Dub_Project" /></label>
-          <label class="field"><span class="field-label">Sesler arası boşluk / saniye</span>
-            <input id="gapSeconds" class="input" type="number" min="0" step="0.5" value="6" /></label>
-          <label class="field"><span class="field-label">Export preset</span>
-            <select id="exportPreset" class="select">
-              <optgroup label="Oyun / Lokalizasyon Teslim">
-                <option value="game_wav_48k_24_mono">Game VO - WAV 48kHz 24-bit Mono</option>
-                <option value="game_wav_48k_24_stereo">Game VO - WAV 48kHz 24-bit Stereo</option>
-                <option value="game_wav_48k_16_mono">Game VO - WAV 48kHz 16-bit Mono</option>
-                <option value="game_wav_44k_16_mono">Game VO - WAV 44.1kHz 16-bit Mono</option>
-                <option value="wwise_wav_48k_24_mono">Wwise Ready - WAV 48kHz 24-bit Mono</option>
-                <option value="fmod_wav_48k_24_mono">FMOD Ready - WAV 48kHz 24-bit Mono</option>
-                <option value="unity_wav_48k_16_mono">Unity Mobile - WAV 48kHz 16-bit Mono</option>
-              </optgroup>
-              <optgroup label="Master / Arşiv">
-                <option value="wav_48k_32float_mono">Master - WAV 48kHz 32-bit Float Mono</option>
-                <option value="wav_48k_32float_stereo">Master - WAV 48kHz 32-bit Float Stereo</option>
-                <option value="wav_96k_24_stereo">Master - WAV 96kHz 24-bit Stereo</option>
-                <option value="bwf_48k_24_mono">Broadcast WAV - 48kHz 24-bit Mono</option>
-                <option value="aiff_48k_24_mono">AIFF - 48kHz 24-bit Mono</option>
-                <option value="aiff_48k_24_stereo">AIFF - 48kHz 24-bit Stereo</option>
-                <option value="flac_48k_24_mono">FLAC - 48kHz 24-bit Mono</option>
-                <option value="flac_48k_24_stereo">FLAC - 48kHz 24-bit Stereo</option>
-              </optgroup>
-              <optgroup label="Review / Paylaşım">
-                <option value="mp3_48k_320_stereo">MP3 - 48kHz 320kbps Stereo</option>
-                <option value="mp3_48k_192_mono">MP3 - 48kHz 192kbps Mono</option>
-                <option value="mp3_44k_128_mono">MP3 - 44.1kHz 128kbps Mono</option>
-                <option value="ogg_48k_q5_mono">OGG Vorbis - 48kHz Q5 Mono</option>
-                <option value="ogg_48k_q7_stereo">OGG Vorbis - 48kHz Q7 Stereo</option>
-                <option value="aac_m4a_48k_256_stereo">AAC/M4A - 48kHz 256kbps Stereo</option>
-                <option value="aac_m4a_44k_128_mono">AAC/M4A - 44.1kHz 128kbps Mono</option>
-              </optgroup>
-            </select>
+          <label class="inline-field">
+            <span>Replikler arası boşluk</span>
+            <input id="voGapInput" class="input num" type="number" min="1" max="60" step="0.5" value="6" />
+            <span>sn</span>
           </label>
-          <div id="presetDetails" class="chip-info">Preset detayları henüz yüklenmedi.</div>
-          <details class="adv"><summary class="adv-sum">Export preset detayları</summary>
-            <div id="presetDetailsExpanded" class="presetbox"></div>
+          <button id="voPlaceBtn" class="btn btn-primary block" type="button">Orijinalleri diz</button>
+          <div class="progress" aria-hidden="true"><span></span></div>
+          <div class="result" hidden></div>
+        </li>
+
+        <li id="voStep2" class="step" data-state="locked">
+          <div class="step-head"><span class="step-no">02</span><h2 class="step-title">Kaydını al, sonra eşle</h2></div>
+          <p class="step-hint">Her orijinalin altına, 2. track'e kaydını al. Bitince eşle: her kayıt üstündeki orijinale bağlanır. Kayıt orijinalden uzun olabilir, kırpılmaz.</p>
+          <button id="voAlignBtn" class="btn btn-primary block" type="button">Kayıtları eşle</button>
+          <div class="progress" aria-hidden="true"><span></span></div>
+          <div class="result" hidden></div>
+          <details id="voFixPanel" class="fold hidden">
+            <summary>Eşlemeyi elle düzelt</summary>
+            <div class="fold-body">
+              <label class="inline-field">
+                <span>Eşleme yöntemi</span>
+                <select id="voAlignMode" class="select">
+                  <option value="position">Konuma göre (önerilen)</option>
+                  <option value="order">Sıraya göre</option>
+                </select>
+              </label>
+              <div id="voFixList" class="fixlist"></div>
+            </div>
           </details>
-        </div>
+        </li>
 
-        <div class="card">
-          <div class="card-head"><h3>2 · Orijinal Sesleri Seç</h3></div>
-          <p class="step-hint">Bir klasör seçin; panel ses dosyalarını sıralayıp ilk manifesti üretir.</p>
-          <input id="originalFolder" class="file" type="file" webkitdirectory multiple accept="audio/*,.wav,.mp3,.ogg,.flac,.aif,.aiff" />
-          <button id="buildProjectBtn" class="btn btn-primary block" type="button">Project JSON Oluştur</button>
-        </div>
+        <li id="voStep3" class="step" data-state="locked">
+          <div class="step-head"><span class="step-no">03</span><h2 class="step-title">Mixçiye gönder</h2></div>
+          <p class="step-hint">Session kaydedilir ve tüm sesleriyle tek bir zip hazırlanır. Zip'i mixçiye gönder.</p>
+          <button id="voPackageBtn" class="btn btn-primary block" type="button">Paketi hazırla</button>
+          <div class="progress" aria-hidden="true"><span></span></div>
+          <div class="result" hidden></div>
+        </li>
+      </ol>
 
-        <div class="card">
-          <div class="card-head"><h3>3 · Proje Kaydet / Paylaş</h3></div>
-          <button id="saveProjectBtn" class="btn-ghost block" type="button">.audub/project.json Kaydet</button>
-          <button id="packageProjectBtn" class="btn-ghost block" type="button">Paylaşım Paketi Oluştur</button>
-          <button id="verifyPackageBtn" class="btn-ghost block" type="button">Son Paketi Kontrol Et</button>
-          <button id="healthCheckBtn" class="btn-ghost block" type="button">Proje Sağlık Kontrolü</button>
-          <button id="autoAttachExistingTakesBtn" class="btn-ghost block" type="button">Take'leri Diskten Toparla</button>
-          <label class="field"><span class="field-label">Var olan project.json yükle</span>
-            <input id="projectJsonFile" class="file" type="file" accept=".json,application/json" /></label>
-          <button id="loadProjectBtn" class="btn-ghost block" type="button">project.json Yükle</button>
-        </div>
+      <!-- ---------- MİXÇİ ---------- -->
+      <ol id="mixerSteps" class="steps hidden">
+        <li id="mxStep1" class="step" data-state="ready">
+          <div class="step-head"><span class="step-no">01</span><h2 class="step-title">Paketi aç</h2></div>
+          <p class="step-hint">Seslendirmenden gelen .zip'i seç. Panel açar ve session'ı Audition'da açar.</p>
+          <button id="mxOpenBtn" class="btn btn-primary block" type="button">Zip'i seç ve aç</button>
+          <div class="progress" aria-hidden="true"><span></span></div>
+          <div class="result" hidden></div>
+          <details id="mxNoProject" class="fold">
+            <summary>Paketim yok, sesler ayrı geldi</summary>
+            <div class="fold-body">
+              <p class="step-hint">Audition'da 1. track'e orijinalleri (isimleriyle), tam altlarına 2. track'e kayıtları diz. Sonra panel session'ı okuyup eşler; çıktılar session klasörüne yazılır.</p>
+              <div class="grid2">
+                <label class="field"><span class="field-label">Orijinal track</span><input id="mxOrigTrack" class="input num" type="number" min="1" value="1" /></label>
+                <label class="field"><span class="field-label">Kayıt track</span><input id="mxRecTrack" class="input num" type="number" min="1" value="2" /></label>
+              </div>
+              <button id="mxFromSessionBtn" class="btn btn-secondary block" type="button">Session'dan oku ve eşle</button>
+            </div>
+          </details>
+        </li>
 
-        <div class="card">
-          <div class="card-head"><h3>4 · Audition İşlemleri</h3></div>
-          <div class="grid2">
-            <button id="probeApiBtn" class="btn-ghost" type="button">Audition API Tara</button>
-            <button id="testInsertOneBtn" class="btn-ghost" type="button">Tek Clip Test Yerleştir</button>
-            <button id="placeClipsBtn" class="btn-ghost" type="button">Timeline'a Hazırla</button>
-            <button id="markTakeBtn" class="btn-ghost" type="button">Seçili Kaydı Take Yap</button>
-            <button id="createMixMapBtn" class="btn-ghost" type="button">Mix Map Oluştur</button>
-            <button id="batchExportBtn" class="btn-ghost" type="button">Toplu Export</button>
-          </div>
-        </div>
+        <li id="mxStep2" class="step" data-state="locked">
+          <div class="step-head"><span class="step-no">02</span><h2 class="step-title">Mixdown al ve böl</h2></div>
+          <p class="step-hint">Mixini Audition'da bitir. Panel orijinal track'i susturup session'ın tamamını mixdown eder ve her repliği kendi kaydının aralığından keser.</p>
+          <label class="check">
+            <input id="mxLevelMatch" type="checkbox" checked />
+            <span>Parçaları orijinal ses düzeyine eşitle</span>
+          </label>
+          <button id="mxMixdownBtn" class="btn btn-primary block" type="button">Mixdown al ve böl</button>
+          <button id="mxOwnMixBtn" class="link-btn small" type="button">Kendi mixdown dosyamı seçeceğim</button>
+          <div class="progress" aria-hidden="true"><span></span></div>
+          <div class="result" hidden></div>
+        </li>
 
-        <div class="card">
-          <div class="card-head"><h3>5 · Take / Export Plan</h3></div>
-          <label class="field"><span class="field-label">Take eşleştirme modu</span>
-            <select id="takeMatchMode" class="select">
-              <option value="order">Sıraya göre eşleştir</option>
-              <option value="name">Dosya adına göre eşleştir</option>
-            </select></label>
-          <label class="field"><span class="field-label">Take / miks sonrası ses klasörü</span>
-            <input id="takeFolder" class="file" type="file" webkitdirectory multiple accept="audio/*,.wav,.mp3,.ogg,.flac,.aif,.aiff,.m4a,.aac" /></label>
-          <div class="grid2">
-            <button id="attachTakesBtn" class="btn-ghost" type="button">Take Dosyalarını Bağla</button>
-            <button id="verifyTakesBtn" class="btn-ghost" type="button">Take Bağlantısını Doğrula</button>
-            <button id="makeMixMapPlanBtn" class="btn-ghost" type="button">Mix Map Taslağı Kaydet</button>
-            <button id="makeExportPlanBtn" class="btn-ghost" type="button">Export Plan Kaydet</button>
-            <button id="saveProjectAfterTakesBtn" class="btn-ghost" type="button">Project JSON Güncelle</button>
-            <button id="createFfmpegScriptBtn" class="btn-ghost" type="button">FFmpeg Export Script</button>
-            <button id="runFfmpegExportBtn" class="btn-ghost" type="button">FFmpeg Export Çalıştır</button>
-            <button id="verifyExportsBtn" class="btn-ghost" type="button">Export Sonucu Doğrula</button>
-          </div>
-        </div>
+        <li id="mxStep3" class="step" data-state="locked">
+          <div class="step-head"><span class="step-no">03</span><h2 class="step-title">Orijinal isimlerle export et</h2></div>
+          <label class="field">
+            <span class="field-label">Format</span>
+            <select id="mxPreset" class="select"></select>
+          </label>
+          <label class="field">
+            <span class="field-label">Çıkış klasörü</span>
+            <span class="pick">
+              <input id="mxOutInput" class="input" type="text" placeholder="Boş bırakılırsa paket klasörü / Audio/Exports" spellcheck="false" />
+              <button id="mxOutBtn" class="btn btn-secondary" type="button">Seç</button>
+            </span>
+          </label>
+          <button id="mxExportBtn" class="btn btn-primary block" type="button">Export et</button>
+          <div class="progress" aria-hidden="true"><span></span></div>
+          <div class="result" hidden></div>
+        </li>
+      </ol>
 
-        <div class="card">
-          <div class="card-head"><h3>6 · Mix Sonrası Ayırma</h3></div>
-          <label class="field"><span class="field-label">Birleştirilmiş / mikslenmiş tek dosya</span>
-            <input id="mixedFile" class="file" type="file" accept="audio/*,.wav,.mp3,.ogg,.flac,.aif,.aiff,.m4a,.aac" /></label>
-          <div class="grid2">
-            <button id="createMixSplitScriptBtn" class="btn-ghost" type="button">Mix Ayırma Script</button>
-            <button id="runMixSplitBtn" class="btn-ghost" type="button">Mix Dosyasını Ayır</button>
-            <button id="verifyMixSplitBtn" class="btn-ghost" type="button">Ayrılanları Doğrula ve Take Yap</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h3>7 · Timeline Yerleşim Planı</h3></div>
-          <label class="field"><span class="field-label">Timeline kaynak modu</span>
-            <select id="timelineSourceMode" class="select">
-              <option value="original_and_take">Original + seçili take iki track</option>
-              <option value="original_only">Sadece orijinal track</option>
-              <option value="take_only">Sadece seçili take track</option>
-            </select></label>
-          <div class="grid2">
-            <button id="createTimelinePlanBtn" class="btn-ghost" type="button">Timeline Plan Kaydet</button>
-            <button id="verifyTimelinePlanBtn" class="btn-ghost" type="button">Timeline Plan Doğrula</button>
-          </div>
-        </div>
-
-      </div>
-    </details>
-
-    <!-- ============ LOG (Konami) ============ -->
-    <section class="card logcard secret">
-      <div class="card-head">
-        <h3>Kayıt akışı</h3>
-        <span class="card-head-note">butona bastığında durum yukarıda görünür</span>
-      </div>
-      <pre id="log"></pre>
+      <details id="linesPanel" class="fold lines hidden">
+        <summary>Replikler <span id="linesCount" class="count">0</span></summary>
+        <ol id="linesList" class="linelist"></ol>
+      </details>
     </section>
 
+    <!-- ============ GELİŞMİŞ (↑↑↓↓←→←→ B A) ============ -->
+    <section id="advancedPanel" class="advanced hidden">
+      <span class="overline">Gelişmiş</span>
+      <div class="grid2">
+        <button id="advProbeBtn" class="btn btn-secondary" type="button">Audition API tara</button>
+        <button id="advFfmpegBtn" class="btn btn-secondary" type="button">FFmpeg'i bul</button>
+        <button id="advOpenRootBtn" class="btn btn-secondary" type="button">Proje klasörü</button>
+        <button id="advHealthBtn" class="btn btn-secondary" type="button">Sağlık kontrolü</button>
+      </div>
+      <pre id="log" class="log"></pre>
+    </section>
+
+    <footer class="footer">
+      <button id="copyReportBtn" class="link-btn small" type="button"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg>Hata raporunu kopyala</button>
+      <span class="footer-note">Odium Stüdyo</span>
+    </footer>
   </div>
+
+  <div class="grain" aria-hidden="true"></div>
 
   <script src="./js/projectStore.js"></script>
   <script src="./js/auditionBridge.js"></script>

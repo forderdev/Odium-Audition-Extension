@@ -1,6 +1,6 @@
 Windows Registry Editor Version 5.00
 
-; AU Dub Panel / Odium Studio - CEP debug modu (imzasiz uzanti yukleme izni)
+; Odium Audition Plugin - CEP debug modu (imzasiz uzanti yukleme izni)
 ; Cift tikla -> "Evet" -> Audition'i tamamen kapatip yeniden ac.
 
 [HKEY_CURRENT_USER\Software\Adobe\CSXS.7]
