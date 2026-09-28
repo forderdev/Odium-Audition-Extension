@@ -289,3 +289,48 @@ test("splitMixAsync can re-split after the mix changes (bounds survive the first
   same([PS.getSelectedTake(line).mixStart, PS.getSelectedTake(line).mixEnd], [1, 4.5]);
   assert.equal(PS.readAudioHeaderDuration(path.join(root, "Audio", "Takes", "a__mixsplit.wav")), 3.5);
 });
+
+test("buildProjectFromOriginalTrack rebuilds a lost project from the live ORIGINAL_REF clips, alignment still works", (t) => {
+  const origClips = [
+    { name: "b", startSeconds: 9.5, durationSeconds: 3, filePath: String.raw`D:\Orj\b.wav` },
+    { name: "a", startSeconds: 0, durationSeconds: 3.5, filePath: String.raw`D:\Orj\a.wav` },
+    { name: "c", startSeconds: 18.5, durationSeconds: 1, filePath: "" }
+  ];
+  const p = PS.buildProjectFromOriginalTrack(origClips, { rootDir: "C:/Oturum" });
+  same(p.lines.map((l) => [l.originalName, l.timelineStart, l.originalAbsolutePath]),
+    [["a.wav", 0, "D:/Orj/a.wav"], ["b.wav", 9.5, "D:/Orj/b.wav"], ["c.wav", 18.5, null]]);
+  assert.equal(p.gapSeconds, 6);
+  assert.equal(p.folders.metadata, ".odium");
+  const recs = [{ name: "r1", startSeconds: 0.3, durationSeconds: 8 }, { name: "r3", startSeconds: 18.4, durationSeconds: 5 }];
+  const r = PS.alignTakesFromLiveClips(p, recs, { mode: "position", originalClips: origClips });
+  assert.equal(r.attached, 2);
+  assert.equal(PS.getSelectedTake(p.lines[1]), null);
+  same([PS.getSelectedTake(p.lines[2]).mixStart, PS.getSelectedTake(p.lines[2]).mixEnd], [18.4, 23.4]);
+});
+
+test("sessionMediaSummary counts only media the session references; prunePackageZips keeps the newest", (t) => {
+  const dir = tmpDir(t, "odium-media-");
+  fs.mkdirSync(path.join(dir, "S", "rec"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "S", "rec", "a.wav"), Buffer.alloc(1000));
+  fs.writeFileSync(path.join(dir, "big.wav"), Buffer.alloc(5000));
+  fs.writeFileSync(path.join(dir, "S", "unrelated.wav"), Buffer.alloc(99999)); // session klasöründe ama kullanılmıyor
+  const sesx = path.join(dir, "S", "S.sesx");
+  fs.writeFileSync(sesx, String.raw`<sesx><file absolutePath="X:\yok\a.wav" relativePath="rec/a.wav"/><file absolutePath="${path.join(dir, "big.wav")}" relativePath="../big.wav"/><file absolutePath="X:\gone.wav" relativePath="gone.wav"/></sesx>`);
+  const m = PS.sessionMediaSummary(sesx);
+  assert.equal(m.count, 2);
+  assert.equal(m.totalBytes, 6000);
+  assert.equal(m.missing.length, 1);
+  assert.equal(m.largest[0].size, 5000);
+
+  for (const n of ["S_Odium_20260101_000000.zip", "S_Odium_20260102_000000.zip", "Baska_Odium_20260101_000000.zip", "S_benim.zip"]) {
+    fs.writeFileSync(path.join(dir, "S", n), "z");
+  }
+  assert.equal(PS.prunePackageZips(path.join(dir, "S", "S_Odium_20260102_000000.zip")), 1);
+  same(fs.readdirSync(path.join(dir, "S")).filter((f) => f.endsWith(".zip")).sort(),
+    ["Baska_Odium_20260101_000000.zip", "S_Odium_20260102_000000.zip", "S_benim.zip"]);
+});
+
+test("freeDiskBytes returns a positive number for the temp drive", async () => {
+  const free = await PS.freeDiskBytes(os.tmpdir());
+  assert.ok(free > 0);
+});

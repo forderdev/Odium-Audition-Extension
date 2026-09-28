@@ -1,5 +1,5 @@
 {
   "version": "2.0",
   "setupUrl": "https://github.com/forderdev/Odium-Audition-Extension/releases/latest/download/OdiumAuditionPluginSetup.exe",
-  "notes": "Odium Audition Plugin 2.0: yeni tasarim, tek tikla mixdown + bolme, Audition'in kendi session kopyasiyla paketleme, 488 replikte dakikalar yerine saniyeler. Ayrintilar surum notunda."
+  "notes": "Odium Audition Plugin 2.0: yeni tasarim; panel projeyi session'dan kendisi hatirlar (orijinalleri yeniden dizmek gerekmez); paket yalniz kullanilan sesleri alir ve cok buyukse onay ister; tek tikla mixdown + bolme; 488 replikte dakikalar yerine saniyeler."
 }

@@ -22,8 +22,9 @@ Panel yeni sürümü kendisi bulur: üst çubukta **Güncelle** çıkar, basınc
 
 ## Kullanım ipuçları
 
-- Panel, açık **multitrack session**'la çalışır ve hangi session'ı hedeflediğini üstte gösterir. Audition'da başka session'a geçersen ↻'ye bas. Bir clip'e çift tıklayıp dalga formunu açmış olsan da işlemler doğru session'a yapılır.
-- Seslendirenin proje verisi session klasöründe `.odium/project.json`'dadır; panel session'ı açınca projeyi kendisi yükler.
+- Panel, açık **multitrack session**'la çalışır ve hangi session'ı hedeflediğini üstte gösterir. Audition'da session açınca ya da başkasına geçince panel birkaç saniyede kendisi algılar. Bir clip'e çift tıklayıp dalga formunu açmış olsan da işlemler doğru session'a yapılır.
+- **Kaldığın yerden devam:** proje verisi session klasöründe `.odium/project.json`'dadır; session açılınca kendisi yüklenir. Proje dosyası yoksa (session başka yere kaydedilmiş, eski sürümden kalma) panel projeyi session'daki `ORIGINAL_REF` clip'lerinden kurar; orijinalleri silip yeniden dizmek **gerekmez**.
+- Panel odaktayken **Ctrl+S** session'ı ve projeyi kaydeder (paket yapmaz). Paket yalnız "Paketi hazırla" ile yapılır; 20 GB'tan büyükse en büyük dosyaları gösterip onay ister, disk alanı yetmezse başlamaz, aynı session'ın önceki paket zip'ini siler.
 - Mixçi "Paketim yok, sesler ayrı geldi" ile paketsiz de çalışabilir: 1. track orijinaller (isimleriyle), 2. track kayıtlar.
 - Mix değişirse "Mixdown al ve böl"e tekrar basmak yeterli; eski mixdown dosyaları temizlenir.
 - Kaydı olmayan repliğe export'ta **orijinal ses konmaz**; listede "kaydı yok" diye raporlanır.
@@ -98,3 +99,9 @@ Audition 26'da doğrulanan davranışlar (host.jsx başında da yazıyor): `app.
 - Mixçi: tek tuşla otomatik mixdown (orijinal track susturulur, sonra geri açılır), sessiz/eksik mixdown algılama, tekrar bölme.
 - Hız: 488 replikte bölme + düzey eşitleme ~32 dk → ~5 sn (Node'da WAV işleme), export dakikalar → ~5 sn (toplu ffmpeg).
 - Süreler dosya başlığından anında okunuyor (bozuk dosyalar önceden raporlanıyor).
+- Kaldığı yerden devam: `.odium` bulunamazsa proje session'daki orijinallerden kurulur (v1.x'ten kalan yarım işler, "Save As" ile taşınmış session'lar). Orijinalleri silip yeniden dizmek gerekmez.
+- Session açılınca/değişince panel ↻'siz algılar.
+- Dev paket koruması: paket yalnız session'ın kullandığı sesleri alır (v1.x session klasörünü tümüyle tarıyordu: 150 GB'lık paketlerin sebebi). Yeni: boyut tahmini, 20 GB üstü onay (en büyük dosyalar listelenir), disk alanı kontrolü, eski paket zip'lerini temizleme, offline ses uyarısı.
+- Ctrl+S artık sadece kaydediyor (v1.x'te her basışta tam paket + zip üretiyordu).
+- Bölme: orijinali bulunamayan replikler için "düzeyi eşitlenmedi" uyarısı (v1.x'te bölme tamamen duruyordu). v1.x paketleri ve doğrudan project.json ile bölme test edildi.
+- Kurulum, Audition açıksa kapatılmasını ister.

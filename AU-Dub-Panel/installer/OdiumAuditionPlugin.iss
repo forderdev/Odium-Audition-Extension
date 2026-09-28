@@ -108,6 +108,33 @@ begin
     Log('Eski kurulum tamamen silinemedi: ' + LegacyDir);
 end;
 
+function IsAuditionRunning(): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := Exec(ExpandConstant('{cmd}'),
+    '/C tasklist /FI "IMAGENAME eq Adobe Audition.exe" /NH | find /I "Adobe Audition.exe" >NUL',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+end;
+
+// Audition açıkken panel dosyaları kullanımda olabilir; eski sürümün klasörü silinemez ve
+// yeni panel ancak Audition yeniden açılınca yüklenir. Sessiz kurulumda sorulmaz.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if WizardSilent then Exit;
+  while IsAuditionRunning() do
+  begin
+    if MsgBox('Adobe Audition açık.' + #13#10#13#10 +
+      'Çalışmanı kaydedip Audition''ı kapat, sonra "Yeniden Dene"ye bas.',
+      mbError, MB_RETRYCANCEL) = IDCANCEL then
+    begin
+      Result := 'Audition açıkken kurulum tamamlanamaz. Audition''ı kapatıp kurulumu yeniden çalıştır.';
+      Exit;
+    end;
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then MigrateLegacyInstall();

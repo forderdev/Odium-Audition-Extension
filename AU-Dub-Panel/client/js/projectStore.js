@@ -1191,6 +1191,48 @@
     return env;
   }
 
+  // Proje dosyası kayıpken (session başka yere kaydedilmiş, v1.x projesi, silinmiş .odium)
+  // session'daki ORIGINAL_REF clip'lerinden projeyi yeniden kurar: orijinalleri silip yeniden
+  // dizmeye gerek kalmaz. clip.filePath = orijinal dosya; clip konumu = repliğin timeline yeri.
+  function buildProjectFromOriginalTrack(originalClips, options) {
+    options = options || {};
+    var rootDir = options.rootDir ? normalizeSlashes(options.rootDir) : "";
+    if (!rootDir) throw new Error("Proje klasörü (rootDir) gerekli.");
+    var clips = (originalClips || []).filter(function (c) { return c && typeof c.startSeconds === "number"; })
+      .slice().sort(function (a, b) { return a.startSeconds - b.startSeconds; });
+    if (!clips.length) throw new Error("ORIGINAL_REF track'inde clip yok.");
+    var lines = [];
+    var gaps = [];
+    for (var i = 0; i < clips.length; i++) {
+      var c = clips[i];
+      var filePath = c.filePath ? normalizeSlashes(String(c.filePath)) : "";
+      var name = filePath ? filePath.split("/").pop() : (String(c.name || ("replik_" + (i + 1))) + ".wav");
+      var start = Number(c.startSeconds.toFixed(3));
+      var dur = Number((c.durationSeconds || 0).toFixed(3));
+      if (i > 0) gaps.push(start - (clips[i - 1].startSeconds + (clips[i - 1].durationSeconds || 0)));
+      lines.push({
+        lineId: "line_" + String(i + 1).padStart(4, "0"),
+        originalName: name,
+        originalRelativePath: null,
+        originalAbsolutePath: filePath || null,
+        originalDuration: dur,
+        timelineStart: start,
+        timelineEnd: Number((start + dur).toFixed(3)),
+        exportName: name,
+        exportExtension: fileExtension(name) || "wav",
+        exportStrategy: "original_name_with_preset_extension",
+        takes: [],
+        selectedTakeId: null,
+        notes: ""
+      });
+    }
+    gaps.sort(function (a, b) { return a - b; });
+    var gap = options.gapSeconds ? Number(options.gapSeconds) : (gaps.length ? Number(Math.max(0, gaps[Math.floor(gaps.length / 2)]).toFixed(1)) : 6);
+    var env = projectEnvelope(lines, options, rootDir, gap);
+    env.rebuiltFromSession = new Date().toISOString();
+    return env;
+  }
+
   // CEP native dialog ile seçilen project.json yolundan proje yükler.
   function loadProjectFromPath(filePath) {
     var modules = getNodeModules();
@@ -4408,15 +4450,20 @@
       }
     } catch (ePlan) {}
     var liveOrig = {};
+    var liveDup = {};
     var origClips = (options && options.originalClips) || [];
     for (var oc = 0; oc < origClips.length; oc++) {
-      if (origClips[oc] && typeof origClips[oc].startSeconds === "number") liveOrig[baseNameNoExt(String(origClips[oc].name || "")).toLowerCase()] = origClips[oc].startSeconds;
+      if (!origClips[oc] || typeof origClips[oc].startSeconds !== "number") continue;
+      var ocKey = baseNameNoExt(String(origClips[oc].name || "")).toLowerCase();
+      if (Object.prototype.hasOwnProperty.call(liveOrig, ocKey)) liveDup[ocKey] = true;
+      liveOrig[ocKey] = origClips[oc].startSeconds;
     }
     function lineStart(line) {
       var key = baseNameNoExt(String(line.originalName || "")).toLowerCase();
-      if (typeof liveOrig[key] === "number") return liveOrig[key];
+      if (typeof liveOrig[key] === "number" && !liveDup[key]) return liveOrig[key];
+      if (typeof line.timelineStart === "number") return line.timelineStart;
       if (typeof origStartByLine[line.lineId] === "number") return origStartByLine[line.lineId];
-      return typeof line.timelineStart === "number" ? line.timelineStart : 0;
+      return 0;
     }
 
     // Konum eşlemesi (bölge): her kayıt, başladığı orijinal slotuna aittir
@@ -5296,6 +5343,14 @@
 
     var done = 0, okCount = 0, leveled = 0;
     var failed = [], silent = [], warnings = [];
+    if (project.levelMatchOriginal) {
+      var noRef = items.filter(function (it) { return !it.levelRefPath || !refStats[it.levelRefPath]; })
+        .map(function (it) { return it.originalName || it.lineId; });
+      if (noRef.length) {
+        warnings.push(noRef.length + " replikte orijinal ses bulunamadı, düzeyi eşitlenmedi: " +
+          noRef.slice(0, 5).join(", ") + (noRef.length > 5 ? " …" : ""));
+      }
+    }
 
     function levelGainDb(it, piece) {
       var target = it.levelRefPath ? refStats[it.levelRefPath] : null;
@@ -5666,6 +5721,69 @@
   // 2) (host) AU_exportSessionCopy: Audition session'ı referans verdiği TÜM medyayla kopyalar.
   // 3) finalizePackageAsync: proje verisini ekler, doğrular, zip'ler, hazırlığı siler.
 
+  // Session'ın gerçekten kullandığı medya: .sesx içindeki <file> referansları (paket boyutu tahmini).
+  function sessionMediaSummary(sesxPath) {
+    var modules = getNodeModules();
+    var out = { count: 0, totalBytes: 0, missing: [], largest: [] };
+    if (!modules || !sesxPath) return out;
+    var txt = "";
+    try { txt = modules.fs.readFileSync(sesxPath, "utf8"); } catch (e) { return out; }
+    var dir = modules.path.dirname(sesxPath);
+    var seen = {};
+    var re = /<file\b([^>]*)>/g;
+    var m;
+    while ((m = re.exec(txt))) {
+      var attrs = m[1];
+      var abs = /\babsolutePath="([^"]*)"/.exec(attrs);
+      var rel = /\brelativePath="([^"]*)"/.exec(attrs);
+      var cands = [];
+      if (abs) cands.push(decodeXmlAttribute(abs[1]));
+      if (rel) cands.push(modules.path.join(dir, decodeXmlAttribute(rel[1])));
+      var found = null;
+      for (var i = 0; i < cands.length && !found; i++) {
+        try { var st = modules.fs.statSync(cands[i]); if (st.isFile()) found = { path: normalizeSlashes(cands[i]), size: st.size }; } catch (eSt) {}
+      }
+      if (!found) { if (cands.length) out.missing.push(normalizeSlashes(cands[0])); continue; }
+      var key = found.path.toLowerCase();
+      if (seen[key]) continue;
+      seen[key] = true;
+      out.count++;
+      out.totalBytes += found.size;
+      out.largest.push(found);
+    }
+    out.largest.sort(function (a, b) { return b.size - a.size; });
+    out.largest = out.largest.slice(0, 5);
+    return out;
+  }
+
+  // Diskte boş alan (bayt). Bilinmiyorsa null.
+  function freeDiskBytes(anyPath) {
+    var modules = getNodeModules();
+    var root = modules ? modules.path.parse(modules.path.resolve(String(anyPath || "."))).root : "";
+    if (!root) return Promise.resolve(null);
+    return runPowerShell("[Console]::Out.Write((New-Object System.IO.DriveInfo(" + psQuote(root) + ")).AvailableFreeSpace)", { processTimeoutMs: 20000 })
+      .then(function (r) { var n = Number(String(r.stdout || "").trim()); return r.status === 0 && n > 0 ? n : null; }, function () { return null; });
+  }
+
+  // Panelin aynı session için önceden ürettiği zip'leri siler (her paket bir öncekinin yerine geçer).
+  function prunePackageZips(zipPath) {
+    var modules = getNodeModules();
+    if (!modules || !zipPath) return 0;
+    var dir = modules.path.dirname(zipPath);
+    var name = modules.path.basename(zipPath);
+    var m = /^(.*)_Odium_\d{8}_\d{6}\.zip$/i.exec(name);
+    if (!m) return 0;
+    var prefix = m[1].toLowerCase() + "_odium_";
+    var removed = 0, entries = [];
+    try { entries = modules.fs.readdirSync(dir); } catch (e) { return 0; }
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i];
+      if (e === name || e.toLowerCase().indexOf(prefix) !== 0 || !/_Odium_\d{8}_\d{6}\.zip$/i.test(e)) continue;
+      try { modules.fs.unlinkSync(modules.path.join(dir, e)); removed++; } catch (eDel) {}
+    }
+    return removed;
+  }
+
   function preparePackage(project, sessionPath) {
     var modules = getNodeModules();
     if (!modules) throw new Error("Node.js erişimi yok.");
@@ -5893,6 +6011,10 @@
     findSessionProject: findSessionProject,
     openPackageAsync: openPackageAsync,
     preparePackage: preparePackage,
+    sessionMediaSummary: sessionMediaSummary,
+    freeDiskBytes: freeDiskBytes,
+    prunePackageZips: prunePackageZips,
+    buildProjectFromOriginalTrack: buildProjectFromOriginalTrack,
     finalizePackageAsync: finalizePackageAsync,
     zipDirectoryAsync: zipDirectoryAsync,
     extractZipAsync: extractZipAsync,

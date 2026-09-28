@@ -143,7 +143,13 @@
     var r = s - m * 60;
     return (m < 10 ? "0" : "") + m + ":" + (r < 10 ? "0" : "") + r.toFixed(1);
   }
-  function fmtMB(bytes) { return (bytes / 1048576 >= 10 ? Math.round(bytes / 1048576) : (bytes / 1048576).toFixed(1)) + " MB"; }
+  function fmtSize(bytes) {
+    var mb = bytes / 1048576;
+    if (mb >= 1024) return (mb / 1024).toFixed(mb >= 10240 ? 0 : 1) + " GB";
+    return (mb >= 10 ? Math.round(mb) : mb.toFixed(1)) + " MB";
+  }
+  // Bu boyutun üstündeki paketler onay ister (test için tercih: bigPackageGB).
+  var BIG_PACKAGE_BYTES = (Number(loadPrefs().bigPackageGB) || 20) * 1073741824;
 
   function userError(message, code) {
     var e = new Error(message);
@@ -262,10 +268,12 @@
     setBusyUi(true);
     setStatus("busy", busyText);
     try {
+      if (state.restoring) await state.restoring;
       var outcome = await fn();
-      if (outcome === "cancel") {
-        setStepState(id, prev === "running" ? "ready" : prev);
-        setStatus("idle", "İptal edildi.");
+      // "cancel": kullanıcı vazgeçti; "hold": sonuç kutusunda onay bekleniyor.
+      if (outcome === "cancel" || outcome === "hold") {
+        setStepState(id, prev === "running" || prev === "error" ? "ready" : prev);
+        if (outcome === "cancel") setStatus("idle", "İptal edildi.");
       } else if (stepState(id) === "running") {
         setStepState(id, "done");
       }
@@ -414,6 +422,30 @@
     $("voFixPanel").classList.add("hidden");
   }
 
+  // Proje dosyası yok (session başka yere kaydedilmiş, v1.x projesi, silinmiş .odium) ama
+  // session'da dizili orijinaller var: projeyi onlardan kur. Orijinalleri silip yeniden
+  // dizmek gerekmez; kaldığı yerden devam edilir.
+  async function rebuildVoiceProject(info) {
+    var t = (info.tracks || []).filter(function (tr) { return tr.name === ORIGINAL_TRACK; })[0];
+    if (!t || !t.clipCount) return null;
+    var r = await AU.readTakeClips({ sessionPath: info.path, trackName: ORIGINAL_TRACK });
+    if (!r.ok || !r.extra || r.extra.trackName !== ORIGINAL_TRACK || !(r.extra.clips || []).length) return null;
+    var project = PS.buildProjectFromOriginalTrack(r.extra.clips, {
+      rootDir: dirName(info.path),
+      projectName: baseName(info.path).replace(/\.sesx$/i, ""),
+      exportPresetId: loadPrefs().mxPreset || "game_wav_48k_24_mono"
+    });
+    PS.saveProject(project);
+    log("Proje session'daki " + project.lines.length + " orijinalden yeniden kuruldu: " + info.path);
+    return project;
+  }
+
+  function showVoiceRebuilt(project) {
+    showResult("voStep1", "ok", "Session'daki " + project.lines.length + " orijinalden proje kuruldu", {
+      sub: "Yeniden dizmeye gerek yok. Kaldığın yerden devam: kaydını al ve eşle."
+    });
+  }
+
   function onSessionChanged(info) {
     resetStepResults();
     state.project = null;
@@ -429,15 +461,34 @@
     var s = projectStats(state.project);
     if (state.role === "voice" && state.project) {
       showResult("voStep1", "ok", "Bu session'ın projesi yüklendi · " + s.lines + " replik");
-      if (s.aligned) showResult("voStep2", "ok", s.aligned + "/" + s.lines + " replik eşlenmiş", { sub: "Kayıt ekleyip değiştirdiysen tekrar eşle." });
+      if (s.aligned) showResult("voStep2", "ok", s.aligned + "/" + s.lines + " replik eşlenmiş", { sub: "Yeni kayıt aldıysan tekrar eşle." });
+    }
+    if (state.role === "voice" && !state.project) {
+      state.restoring = rebuildVoiceProject(info).then(function (project) {
+        if (project && !state.project && normPath(state.sessionPath) === normPath(info.path)) {
+          state.project = project;
+          showVoiceRebuilt(project);
+          refreshGates();
+          renderLines();
+          if (!state.busy) setStatus("ok", info.name + " · " + nextStepHint());
+        }
+      }, function (e) { log("Session'dan proje kurulamadı: " + (e && e.message ? e.message : e)); }).then(function () { state.restoring = null; });
     }
     if (state.role === "mixer" && state.project) {
       showResult("mxStep1", "ok", "Açık session'ın projesi yüklendi · " + s.lines + " replik", { sub: state.project.projectRootPath });
       if (s.split) showResult("mxStep2", "ok", s.split + " parça bölünmüş", { sub: "Mixi değiştirdiysen tekrar mixdown al." });
     }
+    if (!state.busy) setStatus("idle", info.name + " · " + nextStepHint());
     refreshGates();
     renderLines();
   }
+
+  // Audition'da session açılınca/değişince panel kendisi algılar (↻'ye basmak gerekmez).
+  setInterval(function () {
+    if (!state.role || state.busy || state.polling || !document.body.classList.contains("auth-ok")) return;
+    state.polling = true;
+    refreshSession().then(null, function () {}).then(function () { state.polling = false; });
+  }, 4000);
 
   $("sessionRefreshBtn").addEventListener("click", function () {
     if (state.busy) return;
@@ -465,9 +516,22 @@
     savePref("role", role);
     setStatus("busy", "Session okunuyor…");
     refreshSession().then(function (info) {
-      if (!info) setStatus("warn", "Audition'da bir multitrack session aç, sonra ↻ düğmesine bas.");
-      else setStatus("idle", role === "voice" ? "Hazır. Adım 1: orijinalleri diz." : "Hazır. Adım 1: seslendirmenin gönderdiği zip'i aç.");
+      if (!info) { setStatus("warn", "Audition'da bir multitrack session aç ya da oluştur; panel kendisi algılar."); return; }
+      return Promise.resolve(state.restoring).then(function () { setStatus("idle", nextStepHint()); });
     });
+  }
+
+  // Kullanıcının kaldığı yere göre bir sonraki adımı söyler.
+  function nextStepHint() {
+    var s = projectStats(state.project);
+    if (state.role === "voice") {
+      if (!state.project) return "Hazır. Adım 1: orijinalleri diz.";
+      if (!s.aligned) return "Proje yüklendi. Kaydını al, sonra Adım 2: kayıtları eşle.";
+      return "Kaldığın yerden: " + s.aligned + "/" + s.lines + " replik eşli. Yeni kayıt aldıysan tekrar eşle; bitince Adım 3.";
+    }
+    if (!state.project) return "Hazır. Adım 1: seslendirmenin gönderdiği zip'i aç.";
+    if (!s.split) return "Proje yüklendi. Mixini yap, sonra Adım 2: mixdown al ve böl.";
+    return "Kaldığın yerden: " + s.split + " parça bölünmüş. Adım 3: export et.";
   }
 
   function leaveRole() {
@@ -518,7 +582,14 @@
           setStatus("ok", "Proje yüklendi.");
           return;
         }
-        throw userError("Session'ın ORIGINAL_REF track'inde zaten " + origTrack.clipCount + " clip var. Yeni boş bir session aç ya da o track'i boşaltıp tekrar dene.", "TRACK_NOT_EMPTY");
+        var rebuilt = await rebuildVoiceProject(info);
+        if (rebuilt) {
+          state.project = rebuilt;
+          showVoiceRebuilt(rebuilt);
+          setStatus("ok", "Proje session'daki orijinallerden kuruldu. Adım 2'ye geç.");
+          return;
+        }
+        throw userError("Session'ın ORIGINAL_REF track'inde zaten " + origTrack.clipCount + " clip var ama okunamadı. Audition'ı yeniden başlatıp tekrar dene.", "TRACK_NOT_EMPTY");
       }
 
       var sessionDir = dirName(info.path);
@@ -668,6 +739,24 @@
       if (!saved.ok) throw userError(saved.message, saved.code);
       PS.saveProject(state.project);
 
+      // Paket = session'ın kullandığı sesler. Önce boyutu ve disk alanını kontrol et.
+      var media = PS.sessionMediaSummary(info.path);
+      var need = media.totalBytes * 2 + 300 * 1048576; // kopya + zip + pay
+      var free = await PS.freeDiskBytes(info.path);
+      if (free !== null && free < need) {
+        throw userError("Diskte yer yok: paket için ~" + fmtSize(need) + " gerekiyor, boş alan " + fmtSize(free) + ". Yer açıp tekrar dene.", "NO_SPACE");
+      }
+      var bigKey = normPath(info.path) + "|" + media.totalBytes;
+      if (media.totalBytes > BIG_PACKAGE_BYTES && state.bigPackageOk !== bigKey) {
+        showResult("voStep3", "warn", "Paket çok büyük olacak: ~" + fmtSize(media.totalBytes), {
+          sub: "Session " + media.count + " ses dosyası kullanıyor. En büyükleri aşağıda; gereksiz bir dosya varsa session'dan çıkar.",
+          list: media.largest.map(function (f) { return fmtSize(f.size) + " · " + f.path; }),
+          actions: [{ label: "Yine de paketle", onClick: function () { state.bigPackageOk = bigKey; packageForMixer(); } }]
+        });
+        setStatus("warn", "Paket ~" + fmtSize(media.totalBytes) + " olacak. Onaylarsan devam ederim.");
+        return "hold";
+      }
+
       var stage = PS.preparePackage(state.project, info.path);
       setStatus("busy", "Audition session'ı tüm sesleriyle kopyalıyor…");
       setProgress("voStep3", 0.2);
@@ -681,12 +770,15 @@
         onProgress: function (p) { if (p.phase === "zip") { setStatus("busy", "Zip hazırlanıyor…"); setProgress("voStep3", 0.7); } }
       });
       state.lastPackage = res;
+      var pruned = PS.prunePackageZips(res.zipPath);
       var warnings = [];
       if (s.aligned < s.lines) warnings.push((s.lines - s.aligned) + " replik kayıtsız gidiyor");
       res.missingOriginals.forEach(function (n) { warnings.push("Orijinal bulunamadı: " + n); });
       res.missingMedia.forEach(function (n) { warnings.push("Session'da eksik ses: " + n); });
-      showResult("voStep3", warnings.length ? "warn" : "ok", "Paket hazır · " + fmtMB(res.sizeBytes), {
-        sub: baseName(res.zipPath) + " · " + res.lineCount + " replik · " + res.mediaCount + " ses dosyası",
+      media.missing.slice(0, 5).forEach(function (n) { warnings.push("Diskte bulunamayan (offline) ses: " + n); });
+      showResult("voStep3", warnings.length ? "warn" : "ok", "Paket hazır · " + fmtSize(res.sizeBytes), {
+        sub: baseName(res.zipPath) + " · " + res.lineCount + " replik · " + res.mediaCount + " ses dosyası" +
+          (pruned ? " · önceki paket silindi" : ""),
         list: warnings,
         actions: [
           { label: "Klasörde göster", onClick: function () { PS.revealFile(res.zipPath); } },
@@ -700,14 +792,20 @@
 
   $("voPackageBtn").addEventListener("click", packageForMixer);
 
-  // Panel odaktayken Ctrl+S = mixçiye paket (v1.x alışkanlığı).
+  // Panel odaktayken Ctrl+S: session'ı ve projeyi kaydeder. (v1.x'te her Ctrl+S tam paket
+  // + zip üretiyordu; dev paketlerin bir sebebi buydu. Paket yalnızca düğmeyle yapılır.)
   document.addEventListener("keydown", function (e) {
     var key = String(e.key || "").toLowerCase();
     if (!((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && key === "s")) return;
-    if (state.role !== "voice" || state.busy) return;
+    if (!state.role || state.busy) return;
     e.preventDefault();
-    if (stepState("voStep3") !== "locked") packageForMixer();
-    else setStatus("warn", "Paketlemeden önce kayıtları eşle (Adım 2).");
+    refreshSession().then(function (info) {
+      if (!info) { setStatus("warn", "Kaydedilecek açık session yok."); return null; }
+      return AU.saveSession(info.path).then(function (r) {
+        if (state.project) { try { PS.saveProject(state.project); } catch (eSave) { log("Proje kaydedilemedi: " + eSave.message); } }
+        setStatus(r.ok ? "ok" : "error", r.ok ? ("Kaydedildi: " + info.name) : r.message);
+      });
+    });
   }, true);
 
   /* ================================================================== */
@@ -1090,7 +1188,7 @@
           openUrl(su);
           return;
         }
-        setStatus("ok", "Kurulum başlatıldı. Audition'ı kapat, kurulumu bitir, Audition'ı yeniden aç.");
+        setStatus("ok", "Kurulum açıldı. Çalışmanı kaydet, Audition'ı kapat ve kurulumu bitir; sonra Audition'ı yeniden aç.");
         btn.textContent = "Kurulum açıldı";
         try { req("child_process").spawn(dest, [], { detached: true, stdio: "ignore" }).unref(); } catch (e) { openUrl(dest); }
       });
