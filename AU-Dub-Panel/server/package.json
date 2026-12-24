@@ -1,0 +1,19 @@
+{
+  "name": "odium-hesap-sunucusu",
+  "version": "3.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Odium Audition Plugin hesap sunucusu (Cloudflare Worker + D1)",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "kur": "node scripts/kur.mjs",
+    "yonet": "node scripts/yonet.mjs",
+    "eposta": "node scripts/eposta.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "4.177.0"
+  }
+}

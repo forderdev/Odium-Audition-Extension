@@ -1,7 +1,5 @@
 (function (global) {
-  (global.__odiumAuthShards = global.__odiumAuthShards || []).push({ order: 10, shift: 9, u: [120, 109], p: [120, 131] });
-
-  var APP_VERSION = "2.0";
+  var APP_VERSION = "3.0";
   var APP_NAME = "Odium Audition Plugin";
   // Panel verisi session/paket kökünde bu gizli klasörde durur. Eski (v1.x) paketler
   // ".audub" kullanır; onlar da okunabilir ve kendi klasörlerinde güncellenir.
@@ -664,7 +662,8 @@
       reader.onload = function () {
         try {
           var ctx = new AudioContextCtor();
-          ctx.decodeAudioData(reader.result, function (buffer) {
+          // Geri çağrılar sonucu taşır; dönen promise de reddedilir, sahipsiz kalmasın.
+          var decoding = ctx.decodeAudioData(reader.result, function (buffer) {
             var duration = buffer && buffer.duration ? Number(buffer.duration.toFixed(3)) : null;
             if (ctx.close) ctx.close();
             resolve(duration);
@@ -672,6 +671,7 @@
             if (ctx.close) ctx.close();
             resolve(null);
           });
+          if (decoding && decoding.catch) decoding.catch(function () {});
         } catch (e) {
           resolve(null);
         }
@@ -875,11 +875,12 @@
         var buf = modules.fs.readFileSync(filePath);
         var ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
         var ctx = new AudioCtor();
-        ctx.decodeAudioData(ab, function (b) {
+        var decoding = ctx.decodeAudioData(ab, function (b) {
           var d = b && b.duration ? Number(b.duration.toFixed(3)) : null;
           if (ctx.close) ctx.close();
           resolve(d);
         }, function () { if (ctx.close) ctx.close(); resolve(null); });
+        if (decoding && decoding.catch) decoding.catch(function () {});
       } catch (e) { resolve(null); }
     });
   }
@@ -1233,17 +1234,31 @@
     return env;
   }
 
+  // Proje dosyası bozuksa (kayıt anında kapanan bilgisayar) son sağlam yedekten okur.
+  function readProjectJson(modules, filePath) {
+    var candidates = [filePath, filePath + ".bak"];
+    var firstError = null;
+    for (var i = 0; i < candidates.length; i++) {
+      try {
+        var project = JSON.parse(modules.fs.readFileSync(candidates[i], "utf8").replace(/^\uFEFF/, ""));
+        if (!project || !project.lines || typeof project.lines.length === "undefined") throw new Error("replik listesi yok");
+        if (i > 0) project.recoveredFromBackup = true;
+        else delete project.recoveredFromBackup;
+        return project;
+      } catch (e) { if (!firstError) firstError = e; }
+    }
+    var err = new Error("Proje dosyası okunamadı: " + normalizeSlashes(filePath) + " (" + firstError.message + ")");
+    err.code = "PROJECT_CORRUPT";
+    throw err;
+  }
+
   // CEP native dialog ile seçilen project.json yolundan proje yükler.
   function loadProjectFromPath(filePath) {
     var modules = getNodeModules();
     if (!modules) throw new Error("Node.js erişimi yok (CEP --enable-nodejs).");
     if (!filePath) throw new Error("Dosya seçilmedi.");
     var resolvedFilePath = modules.path.resolve(filePath);
-    var txt = modules.fs.readFileSync(resolvedFilePath, "utf8");
-    var project = JSON.parse(String(txt || ""));
-    if (!project || !project.lines || typeof project.lines.length === "undefined") {
-      throw new Error("Bu dosya geçerli bir AU Dub project.json değil.");
-    }
+    var project = readProjectJson(modules, resolvedFilePath);
     // Paket taşındığında JSON içindeki mutlak kök eski bilgisayarı gösterir. Seçilen
     // .audub/project.json konumunu tek kaynak kabul edip tüm yeni çıktıları buraya yaz.
     var metadataDir = modules.path.dirname(resolvedFilePath);
@@ -1756,8 +1771,12 @@
         reject(new Error("İşlem zaman aşımına uğradı: " + executable));
       }, timeoutMs);
 
-      if (child.stdout) child.stdout.on("data", function (data) { stdout += String(data); });
-      if (child.stderr) child.stderr.on("data", function (data) { stderr += String(data); });
+      function keep(text, data) {
+        text += String(data);
+        return text.length > 400000 ? text.slice(-200000) : text;
+      }
+      if (child.stdout) child.stdout.on("data", function (data) { stdout = keep(stdout, data); });
+      if (child.stderr) child.stderr.on("data", function (data) { stderr = keep(stderr, data); });
       child.on("error", function (error) {
         if (settled) return;
         settled = true;
@@ -2459,6 +2478,11 @@
     });
   }
 
+  // Pencere Audition'ın arkasında açılırsa panel donmuş gibi görünür: her zaman üstte bir sahibe bağlanır.
+  var DIALOG_ON_TOP =
+    "$o = New-Object System.Windows.Forms.Form; $o.TopMost = $true; $o.ShowInTaskbar = $false; " +
+    "try { $r = $d.ShowDialog($o) } catch { $r = $d.ShowDialog() }; ";
+
   // Modern (Explorer tarzı) klasör seçici. Windows'un eski "Klasöre Gözat" yerine,
   // WinForms OpenFileDialog'u klasör seçer moda alıp PowerShell ile gösterir; seçilen
   // dosyanın klasörünü döndürür. (cep.fs klasör dialog'u eski stilde olduğu için.)
@@ -2480,7 +2504,7 @@
         "$d.CheckFileExists = $false; $d.CheckPathExists = $true; $d.ValidateNames = $false; " +
         "$d.FileName = 'Bu klasoru sec'; $d.Filter = 'Klasor|*.odium_pick'; " +
         (initial ? ("try { $d.InitialDirectory = " + q(initial) + " } catch {}; ") : "") +
-        "if ($d.ShowDialog() -eq 'OK') { [System.IO.File]::WriteAllText(" + q(tmpFile) + ", [System.IO.Path]::GetDirectoryName($d.FileName), (New-Object System.Text.UTF8Encoding($false))) }";
+        DIALOG_ON_TOP + "if ($r -eq 'OK') { [System.IO.File]::WriteAllText(" + q(tmpFile) + ", [System.IO.Path]::GetDirectoryName($d.FileName), (New-Object System.Text.UTF8Encoding($false))) }";
       var child;
       try {
         child = cp.spawn("powershell.exe", ["-STA", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], { windowsHide: false });
@@ -2517,7 +2541,7 @@
         "$d.Multiselect = $false; $d.CheckFileExists = $true; $d.CheckPathExists = $true; " +
         "$d.Filter = " + q(filter || "Tüm dosyalar|*.*") + "; " +
         (initial ? ("try { $d.InitialDirectory = " + q(initial) + " } catch {}; ") : "") +
-        "if ($d.ShowDialog() -eq 'OK') { [System.IO.File]::WriteAllText(" + q(tmpFile) + ", $d.FileName, (New-Object System.Text.UTF8Encoding($false))) }";
+        DIALOG_ON_TOP + "if ($r -eq 'OK') { [System.IO.File]::WriteAllText(" + q(tmpFile) + ", $d.FileName, (New-Object System.Text.UTF8Encoding($false))) }";
       var child;
       try {
         child = cp.spawn("powershell.exe", ["-STA", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], { windowsHide: false });
@@ -2537,9 +2561,10 @@
   // Verilen klasörü Windows Gezgini'nde açar.
   function revealFolder(folderPath) {
     try {
-      var cp = (global.cep_node && global.cep_node.require ? global.cep_node.require : global.require)("child_process");
+      var cp = getChildProcessModule();
       var winPath = String(folderPath).replace(/\//g, "\\");
-      cp.spawn("explorer.exe", [winPath], { windowsHide: false, detached: true });
+      // "error" dinlenmezse Node başlatma hatasını yakalanmamış istisna olarak fırlatır.
+      cp.spawn("explorer.exe", [winPath], { windowsHide: false, detached: true }).on("error", function () {});
       return true;
     } catch (e) { return false; }
   }
@@ -2549,9 +2574,27 @@
     try {
       var cp = getChildProcessModule();
       var winPath = String(filePath).replace(/\//g, "\\");
-      cp.spawn("explorer.exe", ["/select,\"" + winPath + "\""], { windowsHide: false, detached: true, windowsVerbatimArguments: true });
+      cp.spawn("explorer.exe", ["/select,\"" + winPath + "\""], { windowsHide: false, detached: true, windowsVerbatimArguments: true }).on("error", function () {});
       return true;
     } catch (e) { return false; }
+  }
+
+  // project.json'u yarım bırakmadan yazar: önce yanındaki geçici dosyaya, sonra tek hamlede yerine.
+  // Bilgisayar ya da Audition tam kayıt anında kapansa bile eski dosya sağlam kalır.
+  function writeFileSafely(modules, filePath, text) {
+    var tmp = filePath + ".tmp";
+    try {
+      var fd = modules.fs.openSync(tmp, "w");
+      try { modules.fs.writeSync(fd, text, 0, "utf8"); modules.fs.fsyncSync(fd); } finally { modules.fs.closeSync(fd); }
+      if (modules.fs.existsSync(filePath)) {
+        try { modules.fs.copyFileSync(filePath, filePath + ".bak"); } catch (eBak) {}
+      }
+      modules.fs.renameSync(tmp, filePath);
+    } catch (e) {
+      // Antivirüs ya da bulut eşitleme dosyayı tutuyorsa yer değiştirme reddedilebilir: doğrudan yaz.
+      try { modules.fs.unlinkSync(tmp); } catch (eTmp) {}
+      modules.fs.writeFileSync(filePath, text, "utf8");
+    }
   }
 
   function saveProject(project) {
@@ -2569,7 +2612,7 @@
 
     project.updatedAt = new Date().toISOString();
     var jsonPath = modules.path.join(metadataDir, "project.json");
-    modules.fs.writeFileSync(jsonPath, JSON.stringify(project, null, 2), "utf8");
+    writeFileSafely(modules, jsonPath, JSON.stringify(project, null, 2));
 
     var presetPath = modules.path.join(metadataDir, "export-presets.json");
     modules.fs.writeFileSync(presetPath, JSON.stringify({ activePreset: project.exportPreset, presets: getAllExportPresets() }, null, 2), "utf8");
@@ -5036,24 +5079,82 @@
 
   // ffmpeg volumedetect ile aynı anlam: mean = RMS dBFS, max = tepe dBFS.
   function sampleLevelStats(samples) {
-    var sum = 0, peak = 0;
+    return levelStatsOf(addLevels({ sum: 0, peak: 0, n: 0 }, samples));
+  }
+
+  function addLevels(acc, samples) {
+    var sum = acc.sum, peak = acc.peak;
     for (var i = 0; i < samples.length; i++) {
       var v = samples[i];
       sum += v * v;
       var a = v < 0 ? -v : v;
       if (a > peak) peak = a;
     }
-    var n = samples.length || 1;
+    acc.sum = sum;
+    acc.peak = peak;
+    acc.n += samples.length;
+    return acc;
+  }
+
+  function levelStatsOf(acc) {
     return {
-      mean: sum > 0 ? Number((10 * Math.log10(sum / n)).toFixed(2)) : -120,
-      max: peak > 0 ? Number((20 * Math.log10(peak)).toFixed(2)) : -120
+      mean: acc.sum > 0 ? Number((10 * Math.log10(acc.sum / (acc.n || 1))).toFixed(2)) : -120,
+      max: acc.peak > 0 ? Number((20 * Math.log10(acc.peak)).toFixed(2)) : -120
     };
+  }
+
+  // Uzun kayıtta (ör. saatlik referans) dosyanın tamamını belleğe almak paneli çökertir;
+  // bu kadar kareden uzunu parça parça işlenir. Sonuç bit bit aynıdır.
+  var WAV_BLOCK_FRAMES = 1 << 21;
+
+  // [startFrame, +frameCount) aralığının düzeyi; sampleLevelStats ile aynı hesap.
+  async function wavLevelStats(filePath, info, startFrame, frameCount, modules, blockFrames) {
+    var block = blockFrames || WAV_BLOCK_FRAMES;
+    if (frameCount <= block) return sampleLevelStats(readWavFrames(filePath, info, startFrame, frameCount, modules));
+    var acc = { sum: 0, peak: 0, n: 0 };
+    for (var at = 0; at < frameCount; at += block) {
+      addLevels(acc, readWavFrames(filePath, info, startFrame + at, Math.min(block, frameCount - at), modules));
+      await yieldToUi();
+    }
+    return levelStatsOf(acc);
+  }
+
+  // Uzun bir aralığı parça parça okuyup kazancı uygulayarak yeni WAV'a yazar.
+  async function copyWavRange(source, info, startFrame, frameCount, gain, target, modules, blockFrames) {
+    var block = blockFrames || WAV_BLOCK_FRAMES;
+    var B = nodeModule("buffer").Buffer;
+    var first = Math.max(0, Math.min(info.frames, startFrame));
+    var total = Math.max(0, Math.min(info.frames - first, frameCount));
+    var header = floatWavHeader(total * info.channels, info.channels, info.sampleRate, B);
+    var fd = modules.fs.openSync(target, "w");
+    try {
+      modules.fs.writeSync(fd, header, 0, header.length, 0);
+      var pos = header.length;
+      for (var at = 0; at < total; at += block) {
+        var samples = readWavFrames(source, info, first + at, Math.min(block, total - at), modules);
+        if (gain !== 1) for (var i = 0; i < samples.length; i++) samples[i] *= gain;
+        var body = B.from(samples.buffer, samples.byteOffset, samples.length * 4);
+        modules.fs.writeSync(fd, body, 0, body.length, pos);
+        pos += body.length;
+        await yieldToUi();
+      }
+    } finally { modules.fs.closeSync(fd); }
   }
 
   // 32-bit float WAV yazar (Audition mixdown'ıyla aynı kalite, kırpma yok).
   function writeFloatWav(filePath, samples, channels, sampleRate, modules) {
     var B = nodeModule("buffer").Buffer;
-    var dataBytes = samples.length * 4;
+    var header = floatWavHeader(samples.length, channels, sampleRate, B);
+    var body = B.from(samples.buffer, samples.byteOffset, samples.length * 4);
+    var fd = modules.fs.openSync(filePath, "w");
+    try {
+      modules.fs.writeSync(fd, header, 0, header.length, 0);
+      modules.fs.writeSync(fd, body, 0, body.length, header.length);
+    } finally { modules.fs.closeSync(fd); }
+  }
+
+  function floatWavHeader(sampleCount, channels, sampleRate, B) {
+    var dataBytes = sampleCount * 4;
     var header = B.alloc(58);
     header.write("RIFF", 0, "ascii");
     header.writeUInt32LE(50 + dataBytes, 4);
@@ -5069,15 +5170,10 @@
     header.writeUInt16LE(0, 36);
     header.write("fact", 38, "ascii");
     header.writeUInt32LE(4, 42);
-    header.writeUInt32LE(Math.floor(samples.length / channels), 46);
+    header.writeUInt32LE(Math.floor(sampleCount / channels), 46);
     header.write("data", 50, "ascii");
     header.writeUInt32LE(dataBytes, 54);
-    var body = B.from(samples.buffer, samples.byteOffset, dataBytes);
-    var fd = modules.fs.openSync(filePath, "w");
-    try {
-      modules.fs.writeSync(fd, header, 0, header.length, 0);
-      modules.fs.writeSync(fd, body, 0, body.length, header.length);
-    } finally { modules.fs.closeSync(fd); }
+    return header;
   }
 
   // Senkron, çok hızlı: sadece başlık okunur. Desteklenmeyen/bozuk dosyada null.
@@ -5148,7 +5244,7 @@
     return out;
   }
 
-  function ffmpegCandidates(extensionDir) {
+  function ffmpegCandidates(extensionDir, withRegistry) {
     var modules = getNodeModules();
     var env = (nodeModule("process") || {}).env || {};
     var list = [];
@@ -5159,7 +5255,7 @@
       add(modules.path.join(appData, "Adobe", "CEP", "extensions", "OdiumAuditionPlugin", "tools", "ffmpeg.exe"));
       add(modules.path.join(appData, "Adobe", "CEP", "extensions", "AU-Dub-Panel", "tools", "ffmpeg.exe"));
     }
-    var dirs = String(env.PATH || env.Path || "").split(";").concat(registryPathEntries());
+    var dirs = String(env.PATH || env.Path || "").split(";").concat(withRegistry ? registryPathEntries() : []);
     for (var i = 0; i < dirs.length; i++) {
       var d = String(dirs[i] || "").trim().replace(/^"|"$/g, "");
       if (d) add(modules.path.join(d, "ffmpeg.exe"));
@@ -5199,12 +5295,31 @@
     if (options.refresh) ffmpegCache.checked = {};
     else if (ffmpegCache.missAt && Date.now() - ffmpegCache.missAt < 15000) return "";
     if (!getNodeModules()) return "";
-    var cands = ffmpegCandidates(options.extensionDir || "");
-    for (var i = 0; i < cands.length; i++) {
-      if (ffmpegWorks(cands[i])) { ffmpegCache.path = cands[i]; ffmpegCache.missAt = 0; return cands[i]; }
+    for (var pass = 0; pass < 2; pass++) {
+      var cands = ffmpegCandidates(options.extensionDir || "", pass === 1);
+      for (var i = 0; i < cands.length; i++) {
+        if (ffmpegWorks(cands[i])) { ffmpegCache.path = cands[i]; ffmpegCache.missAt = 0; return cands[i]; }
+      }
     }
     ffmpegCache.missAt = Date.now();
     return "";
+  }
+
+  // Panel açılırken çağrılır: ilk "ffmpeg -version" (antivirüs taraması yüzünden saniyeler
+  // sürebilir) arayüzü bekletmeden yapılır, sonraki adımlar hazır bulur.
+  function warmFfmpeg(extensionDir) {
+    var modules = getNodeModules();
+    if (!modules || ffmpegCache.path) return Promise.resolve(ffmpegCache.path || "");
+    var exe = ffmpegCandidates(extensionDir || "", false).filter(function (p) {
+      try { return modules.fs.existsSync(p); } catch (e) { return false; }
+    })[0];
+    if (!exe) return Promise.resolve("");
+    return runProcessCaptured(exe, ["-hide_banner", "-version"], { processTimeoutMs: 30000 }).then(function (r) {
+      if (r.status !== 0) return "";
+      ffmpegCache.checked[exe] = true;
+      ffmpegCache.path = exe;
+      return exe;
+    }, function () { return ""; });
   }
 
   function ffmpegMissingError() {
@@ -5329,7 +5444,8 @@
         var refWav = readWavInfo(refPath, modules);
         var measure;
         if (refWav && refWav.decodable) {
-          measure = yieldToUi().then(function () { refStats[refPath] = sampleLevelStats(readWavFrames(refPath, refWav, 0, refWav.frames, modules)); });
+          measure = yieldToUi().then(function () { return wavLevelStats(refPath, refWav, 0, refWav.frames, modules, options.blockFrames); })
+            .then(function (st) { refStats[refPath] = st; });
         } else if (ffmpeg) {
           measure = runProcessCaptured(ffmpeg, ["-hide_banner", "-nostats", "-i", refPath, "-af", "volumedetect", "-f", "null", "-"], options)
             .then(function (res) { refStats[refPath] = parseVolumeText(res.stderr); });
@@ -5364,19 +5480,24 @@
       for (var ni = 0; ni < items.length; ni++) {
         var nit = items[ni];
         try {
-          var samples = readWavFrames(mixAbs, mixWav, Math.round(nit.mixStart * sr), Math.round(nit.duration * sr), modules);
-          var stats = sampleLevelStats(samples);
+          var pieceStart = Math.round(nit.mixStart * sr), pieceFrames = Math.round(nit.duration * sr);
+          var longPiece = pieceFrames > (options.blockFrames || WAV_BLOCK_FRAMES);
+          var samples = longPiece ? null : readWavFrames(mixAbs, mixWav, pieceStart, pieceFrames, modules);
+          var stats = longPiece ? await wavLevelStats(mixAbs, mixWav, pieceStart, pieceFrames, modules, options.blockFrames) : sampleLevelStats(samples);
+          var g = 1;
           if (stats.mean < -80) {
             silent.push(nit.originalName || nit.lineId);
           } else {
             var gainDb = levelGainDb(nit, stats);
-            if (gainDb) {
-              var g = Math.pow(10, gainDb / 20);
-              for (var si = 0; si < samples.length; si++) samples[si] *= g;
-              leveled++;
-            }
+            if (gainDb) { g = Math.pow(10, gainDb / 20); leveled++; }
           }
-          writeFloatWav(modules.path.join(outputDir, nit.outputFileName), samples, mixWav.channels, sr, modules);
+          var piecePath = modules.path.join(outputDir, nit.outputFileName);
+          if (longPiece) {
+            await copyWavRange(mixAbs, mixWav, pieceStart, pieceFrames, g, piecePath, modules, options.blockFrames);
+          } else {
+            if (g !== 1) for (var si = 0; si < samples.length; si++) samples[si] *= g;
+            writeFloatWav(piecePath, samples, mixWav.channels, sr, modules);
+          }
           okCount++;
         } catch (eNode) {
           failed.push((nit.originalName || nit.lineId) + ": " + (eNode && eNode.message ? eNode.message : eNode));
@@ -5601,6 +5722,16 @@
     });
   }
 
+  // Antivirüs yeni açılan klasörü kısa süre tutabilir: birkaç kez dene.
+  async function renameWithRetry(modules, from, to) {
+    for (var i = 0; ; i++) {
+      try { modules.fs.renameSync(from, to); return; } catch (e) {
+        if (i >= 12 || ["EPERM", "EACCES", "EBUSY"].indexOf(e.code) < 0) throw e;
+      }
+      await new Promise(function (resolve) { setTimeout(resolve, 250); });
+    }
+  }
+
   // --- Session <-> proje ---
 
   // Session (.sesx) klasöründe panelin proje dosyası var mı? (.odium, sonra eski .audub)
@@ -5691,7 +5822,16 @@
       }
       if (!searchDir) {
         if (options.onProgress) options.onProgress({ phase: "extract" });
-        await extractZipAsync(input, dest);
+        var partial = dest + ".aciliyor";
+        removeTreeSync(partial, modules);
+        try {
+          await (options.extractZip || extractZipAsync)(input, partial, options);
+          await renameWithRetry(modules, partial, dest);
+        } catch (eZip) {
+          try { removeTreeSync(partial, modules); } catch (ePartial) {}
+          if (!eZip.code) eZip.code = "ZIP_FAILED";
+          throw eZip;
+        }
         extractedTo = normalizeSlashes(dest);
         searchDir = dest;
       }
@@ -6005,6 +6145,7 @@
     readAudioDuration: readAudioDuration,
     readAudioHeaderDuration: readAudioHeaderDuration,
     resolveFfmpegPath: resolveFfmpegPath,
+    warmFfmpeg: warmFfmpeg,
     splitMixAsync: splitMixAsync,
     pruneOldMixdowns: pruneOldMixdowns,
     exportLinesAsync: exportLinesAsync,

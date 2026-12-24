@@ -16,7 +16,7 @@
 ; ============================================================
 
 #define AppName "Odium Audition Plugin"
-#define AppVersion "2.0"
+#define AppVersion "3.0"
 #define Publisher "Odium Stüdyo"
 #define ExtFolder "OdiumAuditionPlugin"
 #define LegacyFolder "AU-Dub-Panel"

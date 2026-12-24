@@ -36,6 +36,8 @@ function AU_escapeJsonString(value) {
   s = s.replace(/\r/g, "\\r");
   s = s.replace(/\n/g, "\\n");
   s = s.replace(/\t/g, "\\t");
+  // Clip adındaki görünmez denetim karakterleri JSON'u bozar ve panel yanıtı okuyamaz.
+  s = s.replace(/[\x00-\x1f]/g, " ");
   return s;
 }
 
@@ -218,7 +220,7 @@ function AU_pickTrack(doc, name, usedIdx, add) {
   var ats = doc.audioTracks;
   var i;
   for (i = 0; i < ats.length; i++) {
-    try { if (String(ats[i].name) === name) { usedIdx[i] = true; return ats[i]; } } catch (e) {}
+    try { if (String(ats[i].name) === name) { usedIdx[i] = true; return { track: ats[i], index: i }; } } catch (e) {}
   }
   for (i = 0; i < ats.length; i++) {
     if (usedIdx[i]) continue;
@@ -226,14 +228,17 @@ function AU_pickTrack(doc, name, usedIdx, add) {
       usedIdx[i] = true;
       try { ats[i].name = name; } catch (e2) {}
       add && add("'" + name + "' için boş track " + (i + 1) + " kullanıldı.");
-      return ats[i];
+      return { track: ats[i], index: i };
     }
   }
   return null;
 }
 
 /* payload: { sessionPath?, trackOrder:[..], clips:[{trackName,startSeconds,sourcePath,clipName,lineId}],
-             refuseIfTrackHasClips?: "ORIGINAL_REF" } */
+             refuseIfTrackHasClips?: "ORIGINAL_REF",
+             trackIndexes?: {ORIGINAL_REF: 0} }
+   Panel uzun listeyi gruplar halinde yollar (Audition tek çağrıda dakikalarca kilitlenmesin);
+   ilk grubun döndürdüğü trackIndexes sonraki gruplarda aynı track'i garanti eder. */
 function AU_placeClips(payloadJson) {
   var lines = [];
   function add(s) { lines.push(s); }
@@ -261,8 +266,15 @@ function AU_placeClips(payloadJson) {
     var trackOrder = payload.trackOrder || [];
     var trackMap = {};
     var usedIdx = {};
+    var fixedIdx = payload.trackIndexes || {};
+    var indexJson = [];
     for (var ti = 0; ti < trackOrder.length; ti++) {
-      var tr = AU_pickTrack(doc, trackOrder[ti], usedIdx, add);
+      var fixed = fixedIdx[trackOrder[ti]];
+      var picked = (typeof fixed === "number" && fixed < doc.audioTracks.length)
+        ? { track: doc.audioTracks[fixed], index: fixed }
+        : AU_pickTrack(doc, trackOrder[ti], usedIdx, add);
+      var tr = picked ? picked.track : null;
+      if (picked) indexJson.push(AU_str(trackOrder[ti]) + ":" + picked.index);
       if (!tr) return AU_result(false, "Boş track bulunamadı: '" + trackOrder[ti] + "' için session'a boş bir track ekleyip tekrar dene.", null, "NO_FREE_TRACK");
       trackMap[trackOrder[ti]] = tr;
     }
@@ -293,8 +305,9 @@ function AU_placeClips(payloadJson) {
     // openDocument her WAV'ı aktif yaptı: kullanıcıyı session'ına geri götür.
     var refocused = AU_focusSession(doc);
     add("Yerleştirilen " + placed + ", başarısız " + failed + ", konumu tutmayan " + stuck + ".");
-    for (var fi = 0; fi < failures.length && fi < 10; fi++) add("  " + failures[fi]);
-    var extra = "{\"placed\":" + placed + ",\"failed\":" + failed + ",\"positionMismatch\":" + stuck +
+    var failureJson = [];
+    for (var fi = 0; fi < failures.length && fi < 10; fi++) { add("  " + failures[fi]); failureJson.push(AU_str(failures[fi])); }
+    var extra = "{\"placed\":" + placed + ",\"failed\":" + failed + ",\"failures\":[" + failureJson.join(",") + "],\"trackIndexes\":{" + indexJson.join(",") + "}" + ",\"positionMismatch\":" + stuck +
       ",\"refocused\":" + (refocused ? "true" : "false") + ",\"session\":" + AU_sessionJson(doc, found.count) + "}";
     return AU_result(placed > 0 && failed === 0, lines.join("\n"), extra, placed > 0 ? (failed ? "PARTIAL" : "") : "NONE_PLACED");
   } catch (e) {
@@ -500,6 +513,8 @@ function AU_mixdownStart(payloadJson) {
     var found = AU_findSession(payload.sessionPath);
     if (found.error) return AU_result(false, found.error, null, found.code);
     var doc = found.doc;
+    // Önceki mixdown yarım kaldıysa (panel kapandı) susturulan track'leri önce eski haline getir.
+    if (AU_mixdownState) AU_mixdownFinish("{\"cancel\":true}");
     if (!AU_focusSession(doc)) return AU_result(false, "Session öne getirilemedi; Audition'da session'a tıklayıp tekrar dene.", null, "FOCUS_FAILED");
 
     var restore = [];

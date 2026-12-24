@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<ExtensionManifest Version="7.0" ExtensionBundleId="com.odium.audition.plugin" ExtensionBundleVersion="2.0" ExtensionBundleName="Odium Audition Plugin" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.odium.audition.plugin" ExtensionBundleVersion="3.0" ExtensionBundleName="Odium Audition Plugin" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <ExtensionList>
-    <Extension Id="com.odium.audition.plugin" Version="2.0" />
+    <Extension Id="com.odium.audition.plugin" Version="3.0" />
   </ExtensionList>
 
   <ExecutionEnvironment>

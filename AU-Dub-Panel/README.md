@@ -1,12 +1,12 @@
-# Odium Audition Plugin 2.0
+# Odium Audition Plugin 3.0
 
 Adobe Audition için oyun dublajı paneli (Odium Stüdyo). İki rol, her biri üç adım:
 
 | Seslendiren | Mixçi |
 |---|---|
-| 1. **Orijinalleri diz** — klasördeki sesler isme göre sıralanıp session'ın 1. track'ine (`ORIGINAL_REF`) aralıklı dizilir. | 1. **Paketi aç** — seslendirmenden gelen `.zip` seçilir; panel açar ve session'ı Audition'da açar. |
+| 1. **Orijinalleri diz** — klasördeki sesler isme göre sıralanıp session'ın 1. track'ine (`ORIGINAL_REF`) aralıklı dizilir. | 1. **Paketi aç** — seslendirenden gelen `.zip` seçilir; panel açar ve session'ı Audition'da açar. |
 | 2. **Kaydını al, sonra eşle** — her orijinalin altına 2. track'e kayıt alınır; panel her kaydı üstündeki orijinale bağlar. | 2. **Mixdown al ve böl** — panel orijinal track'i susturup session'ın tamamını mixdown eder, her repliği kendi kaydının aralığından keser, ses düzeyini orijinaline eşitler. |
-| 3. **Mixçiye gönder** — session kaydedilir, Audition tüm sesleriyle kopyalar, tek bir zip hazırlanır. | 3. **Export et** — seçilen formatta, dosyalar **orijinal isimleriyle** çıkar. |
+| 3. **Mixçiye gönder** — session kaydedilir, Audition tüm sesleriyle kopyalar, tek bir zip hazırlanır. | 3. **Orijinal isimlerle teslim et** — seçilen formatta, dosyalar **orijinal isimleriyle** çıkar. |
 
 Temel kural: kayıt orijinalden uzun olabilir (3 sn'lik replik için 20 sn kayıt). Kayıt **asla** orijinal süreye kırpılmaz; kesim, kaydın timeline'daki gerçek aralığıdır.
 
@@ -18,18 +18,29 @@ Temel kural: kayıt orijinalden uzun olabilir (3 sn'lik replik için 20 sn kayı
 
 Kurulum; eski "AU Dub Panel" sürümünü kaldırır (içindeki FFmpeg'i taşır), CEP debug modunu açar ve FFmpeg yoksa indirir. Eski sürümden gelenlerde Audition'da bir kez *"Unable to load 'AU Dub Panel'"* yazan boş pencere çıkabilir; kapatmak yeterli.
 
-Panel yeni sürümü kendisi bulur: üst çubukta **Güncelle** çıkar, basınca kurulum iner ve açılır.
+Panel yeni sürümü kendisi bulur: üstte **Güncelle** çıkar, basınca kurulum iner ve açılır.
+
+## Hesaplar
+
+- **Yeni kişi:** "Hesabım yok, kayıt ol" → yöneticinin verdiği davet kodu, kullanıcı adı, şifre. Kayıttan sonra bir **kurtarma kodu** gösterilir; saklanmalıdır.
+- **2.0'dan gelen:** eski kullanıcı adı ve şifresiyle bir kez girer, panel hemen kendi şifresini belirletir.
+- **Şifresini unutan:** "Şifremi unuttum" → kurtarma koduyla ya da (açıldıysa) e-postaya gelen kodla yenisini kendisi belirler.
+- **Şifre değiştirme, e-posta, yeni kurtarma kodu:** sağ üstteki kullanıcı adına tıkla.
+- Giriş bir kez internet ister; sonra panel 30 gün internetsiz açılır.
+
+Şifreler panelden çıkmaz ve hiçbir yerde açık hâliyle durmaz. Sunucunun kurulumu ve yönetimi: [YAYINLAMA.md](YAYINLAMA.md).
 
 ## Kullanım ipuçları
 
+- **Takılırsan:** her adımın altında "Bu adımda takılırsan", sağ altta aranabilir **Takıldım** var. Hata çıkınca panel ne yapılacağını adım adım yazar.
 - Panel, açık **multitrack session**'la çalışır ve hangi session'ı hedeflediğini üstte gösterir. Audition'da session açınca ya da başkasına geçince panel birkaç saniyede kendisi algılar. Bir clip'e çift tıklayıp dalga formunu açmış olsan da işlemler doğru session'a yapılır.
 - **Kaldığın yerden devam:** proje verisi session klasöründe `.odium/project.json`'dadır; session açılınca kendisi yüklenir. Proje dosyası yoksa (session başka yere kaydedilmiş, eski sürümden kalma) panel projeyi session'daki `ORIGINAL_REF` clip'lerinden kurar; orijinalleri silip yeniden dizmek **gerekmez**.
 - Panel odaktayken **Ctrl+S** session'ı ve projeyi kaydeder (paket yapmaz). Paket yalnız "Paketi hazırla" ile yapılır; 20 GB'tan büyükse en büyük dosyaları gösterip onay ister, disk alanı yetmezse başlamaz, aynı session'ın önceki paket zip'ini siler.
-- Mixçi "Paketim yok, sesler ayrı geldi" ile paketsiz de çalışabilir: 1. track orijinaller (isimleriyle), 2. track kayıtlar.
+- Mixçi "Zip yok, sesler ayrı geldi" ile paketsiz de çalışabilir: 1. track orijinaller (isimleriyle), 2. track kayıtlar.
 - Mix değişirse "Mixdown al ve böl"e tekrar basmak yeterli; eski mixdown dosyaları temizlenir.
 - Kaydı olmayan repliğe export'ta **orijinal ses konmaz**; listede "kaydı yok" diye raporlanır.
-- Sorun olursa en alttaki **Hata raporunu kopyala** → rapor panoya gelir, destek için yapıştır.
-- Gelişmiş araçlar ve log: panelde `↑ ↑ ↓ ↓ ← → ← → B A`.
+- Çözülmezse sol alttaki **Hata raporunu kopyala** → rapor panoya gelir, destek için yapıştır.
+- Gelişmiş araçlar ve log: sağ üstteki kullanıcı adı → Gelişmiş araçlar (ya da `↑ ↑ ↓ ↓ ← → ← → B A`).
 
 ## Klasörler
 
@@ -61,12 +72,17 @@ jsx/host.jsx             Audition ExtendScript köprüsü (ES3). Session bulma/o
                          clip dizme/okuma, kaydetme, session kopyası, otomatik mixdown
 client/index.html        Arayüz
 client/css/              Odium Stüdyo tasarım sistemi + gömülü fontlar (client/fonts)
-client/js/app.js         Rol akışları, adım kartları, güncelleme
+client/js/app.js         Rol akışları, adım kartları, replik listesi, güncelleme
+client/js/ui.js          Ortak arayüz parçaları: pencere, form, sanal liste
+client/js/help.js        Yardım konuları ve hata kodu → çözüm eşlemesi
 client/js/projectStore.js  Proje modeli ve Node tarafı motor: WAV başlığından süre,
                          Node'da WAV bölme + düzey eşitleme, toplu ffmpeg export,
                          paketleme, paket açma
 client/js/auditionBridge.js  Promise tabanlı host çağrıları
-client/js/auth*, authGate.js  Giriş (dokunma: bölünmüş hesap parçaları)
+client/js/auth.js        Hesap istemcisi (oturum, şifre türetme, çevrimdışı süre)
+client/js/gate.js        Giriş, kayıt ve şifre sıfırlama ekranları
+client/js/config.js      Hesap sunucusunun adresi ve güncelleme kanalı
+server/                  Hesap sunucusu (Cloudflare Worker + D1), kurulum ve yönetim komutları
 installer/               Inno Setup betiği + ikon
 tests/                   node --test birim testleri
 ```
@@ -77,16 +93,30 @@ Testler (FFmpeg PATH'te ya da eklenti klasöründeyse gerçek ses işlenir):
 node --test tests/*.test.js
 ```
 
+Hesap sunucusunun testleri: `cd server`, `npm install`, `npm test`.
+
+Panel Chromium 74 (Audition 2021) ile 99 arasında çalışmalı: `?.`, `??`, `catch {}`, flex `gap`, `:focus-visible` kullanma.
+
 Geliştirme kopyasını Audition'a kurmak: `INSTALL.bat` (CEP debug portu için kök klasördeki `.debug`'ı da kopyala: `http://localhost:8088`).
 
 Audition 26'da doğrulanan davranışlar (host.jsx başında da yazıyor): `app.activeDocument = x` yok sayılır, odak için `doc.activate()`; `app.openDocument` WAV'ı öne alır; clip zamanları sample cinsindendir; `Multitrack.MixdownAllToNewFile` diyalogsuz mixdown üretir; `doc.exportDocument(path, {copyReferencedDocuments:true})` session'ı tüm medyasıyla göreli yollarla kopyalar.
 
 ### Yeni sürüm yayınlama
 
-1. Sürümü artır: `client/js/projectStore.js` (`APP_VERSION`), `CSXS/manifest.xml`, `installer/OdiumAuditionPlugin.iss`, `version.json`, `installer/version.json`.
+3.0'ın ilk yayını ve hesap sunucusunun kurulumu için [YAYINLAMA.md](YAYINLAMA.md). Sonraki sürümlerde:
+
+1. Sürümü artır: `client/js/projectStore.js` (`APP_VERSION`), `CSXS/manifest.xml`, `installer/OdiumAuditionPlugin.iss`, `installer/version.json`.
 2. Derle: `"C:\Program Files\Inno Setup 7\ISCC.exe" installer\OdiumAuditionPlugin.iss` → `dist/OdiumAuditionPluginSetup.exe`.
 3. GitHub'da yeni Release (tag `vX.Y`), asset: `OdiumAuditionPluginSetup.exe` (isim birebir).
-4. Release'ten SONRA repodaki `AU-Dub-Panel/version.json`'u güncelleyip push et. Açık paneller bunu okuyup güncelleme önerir.
+4. Release'ten SONRA `installer/version.json`'u `AU-Dub-Panel/version.json`'un üzerine kopyalayıp push et. Açık paneller bunu okuyup güncelleme önerir.
+
+## 3.0 değişiklikleri
+
+- **Hesaplar veritabanında.** Koda gömülü hesap listesi kalktı. Herkes kendi hesabını açar, şifresini kendi belirler ve kendi sıfırlar.
+- **Arayüz sadeleşti:** aynı siyah beyaz çizgi; açık olan tek adım büyük, bitenler başlığa iner. Biten adımda beyaz düğme "Devam"dır.
+- **Panel içi yardım:** eksik bir şey varsa düğmeye basmadan söylenir; hatanın altında "Şimdi ne yap" adımları, her adımda sık takılınan yerler, aranabilir "Takıldım" penceresi.
+- **Çökme ve donma:** Audition yanıt vermezse panel sonsuza dek beklemez, nedenini söyler; proje dosyası yarım yazılamaz; bozuk ses dosyası dizmeyi kilitlemez; yarım inen güncelleme çalıştırılmaz; yüzlerce replikte liste takılmaz.
+- İşleyiş (dizme, eşleme, paket, mixdown, bölme, teslim) 2.0 ile aynıdır; 2.0 projeleri ve paketleri açılır.
 
 ## 2.0 değişiklikleri
 

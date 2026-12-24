@@ -1,0 +1,54 @@
+// Hesap yönetimi:  npm run yonet -- <komut> [değer]
+import { adminCall, die, readSecrets } from "./ortak.mjs";
+
+const HELP = `
+Kullanım: npm run yonet -- <komut> [değer]
+
+  liste                    Bütün hesaplar
+  davet                    Davet kodunu göster
+  davet-yenile             Yeni davet kodu üret (eskisi çalışmaz olur)
+  kayit davetli            Kayıt için davet kodu iste (varsayılan)
+  kayit acik               Herkes kayıt olabilsin
+  kayit kapali             Yeni kayıt alma
+  kurtar "<kullanıcı>"     Yeni kurtarma kodu üret (kodunu da e-postasını da kaybeden için)
+  kapat "<kullanıcı>"      Hesabı kapat, açık oturumlarını düşür
+  ac "<kullanıcı>"         Kapatılan hesabı aç
+  sil "<kullanıcı>"        Hesabı kalıcı olarak sil
+`;
+
+const [command, ...rest] = process.argv.slice(2);
+const value = rest.join(" ").trim();
+const secrets = readSecrets();
+if (!command || command === "yardim") { console.log(HELP); process.exit(0); }
+if (!secrets.url || !secrets.adminKey) die("Bu bilgisayarda yönetici anahtarı yok (.gizli.json). Önce 'npm run kur' çalıştır.");
+const call = (name, body) => adminCall(secrets.url, secrets.adminKey, name, body);
+const needUser = () => value || die("Kullanıcı adını yaz. Örnek: npm run yonet -- " + command + ' "Ad Soyad"');
+const date = (ms) => (ms ? new Date(ms).toLocaleDateString("tr-TR") : "-");
+
+try {
+  switch (command) {
+    case "liste": {
+      const { users } = await call("users");
+      console.table(users.map((u) => ({
+        Kullanıcı: u.username,
+        Durum: u.disabled ? "kapalı" : u.must_change ? "ilk girişini bekliyor" : "etkin",
+        "E-posta": u.has_email ? "var" : "yok",
+        Kayıt: date(u.created_at),
+        "Son giriş": date(u.last_login_at)
+      })));
+      break;
+    }
+    case "davet": console.log("Davet kodu: " + (await call("invite")).inviteCode); break;
+    case "davet-yenile": console.log("Yeni davet kodu: " + (await call("invite", { rotate: true })).inviteCode); break;
+    case "kayit": console.log("Kayıt modu: " + (await call("invite", { mode: value })).registration); break;
+    case "kurtar": {
+      const r = await call("recovery", { username: needUser() });
+      console.log(r.username + " için kurtarma kodu: " + r.recoveryCode + "\nPanelde: Şifremi unuttum > kurtarma kodu.");
+      break;
+    }
+    case "kapat": console.log("Kapatıldı: " + (await call("disable", { username: needUser(), disabled: true })).username); break;
+    case "ac": console.log("Açıldı: " + (await call("disable", { username: needUser(), disabled: false })).username); break;
+    case "sil": console.log("Silindi: " + (await call("remove", { username: needUser() })).username); break;
+    default: console.log(HELP); process.exitCode = 1;
+  }
+} catch (e) { die(e.message); }
