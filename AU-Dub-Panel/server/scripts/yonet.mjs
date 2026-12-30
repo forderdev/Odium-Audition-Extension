@@ -1,5 +1,6 @@
 // Hesap yönetimi:  npm run yonet -- <komut> [değer]
-import { adminCall, die, readSecrets } from "./ortak.mjs";
+import { readableCode } from "../src/crypto.js";
+import { adminCall, deriveKey, die, readSecrets } from "./ortak.mjs";
 
 const HELP = `
 Kullanım: npm run yonet -- <komut> [değer]
@@ -10,6 +11,8 @@ Kullanım: npm run yonet -- <komut> [değer]
   kayit davetli            Kayıt için davet kodu iste (varsayılan)
   kayit acik               Herkes kayıt olabilsin
   kayit kapali             Yeni kayıt alma
+  olustur "<kullanıcı>"    Hesabı geçici şifreyle yeniden oluştur (yoksa aç). Kişi ilk girişte
+                           kullanıcı adını ve şifresini kendi belirler
   kurtar "<kullanıcı>"     Yeni kurtarma kodu üret (kodunu da e-postasını da kaybeden için)
   kapat "<kullanıcı>"      Hesabı kapat, açık oturumlarını düşür
   ac "<kullanıcı>"         Kapatılan hesabı aç
@@ -41,9 +44,16 @@ try {
     case "davet": console.log("Davet kodu: " + (await call("invite")).inviteCode); break;
     case "davet-yenile": console.log("Yeni davet kodu: " + (await call("invite", { rotate: true })).inviteCode); break;
     case "kayit": console.log("Kayıt modu: " + (await call("invite", { mode: value })).registration); break;
+    case "olustur": {
+      const password = readableCode(2, 5).toLowerCase();
+      const r = await call("create", { username: needUser(), key: deriveKey(value, password) });
+      console.log((r.created ? "Hesap açıldı: " : "Hesap yeniden oluşturuldu: ") + r.username +
+        "\nGeçici şifre: " + password + "  (14 gün geçerli)\nBu bilgilerle girince panel kendi kullanıcı adını ve şifresini belirletir.");
+      break;
+    }
     case "kurtar": {
       const r = await call("recovery", { username: needUser() });
-      console.log(r.username + " için kurtarma kodu: " + r.recoveryCode + "\nPanelde: Şifremi unuttum > kurtarma kodu.");
+      console.log(r.username + " için kurtarma kodu: " + r.recoveryCode + "\nPanelde: Giriş bilgimi unuttum > Kurtarma koduyla.");
       break;
     }
     case "kapat": console.log("Kapatıldı: " + (await call("disable", { username: needUser(), disabled: true })).username); break;

@@ -10,7 +10,7 @@ before(async () => {
   invite = (await admin(s.url, "invite")).inviteCode;
 });
 after(() => s.stop());
-const clearLimits = () => s.db.prepare("DELETE FROM limits").run();
+const clearLimits = () => s.db.run("DELETE FROM odium.limits", []);
 const code = (c) => (e) => { assert.equal(e.code, c, e.message); return true; };
 const join = (auth, username, password, more) => auth.register({ username, password, inviteCode: invite, email: "", remember: true, ...more });
 
@@ -70,27 +70,71 @@ test("kurtarma koduyla sıfırlama: eski şifre, eski kod ve eski oturumlar geç
   await assert.rejects(openPanel(s.url).auth.resetWithRecovery("Mert", recoveryCode, "x-sifre-333", true), code("BAD_RECOVERY"));
 });
 
-test("e-posta koduyla sıfırlama; hesabın varlığı sızmaz; 5 yanlıştan sonra kod yanar", async () => {
+const codeFor = (mail, name) => new RegExp("adın: " + name + "\\nSıfırlama kodun: (\\d{8})").exec(mail.body.textContent)[1];
+
+test("adını da şifresini de unutan: e-postada kullanıcı adı ve kod gelir; hesabın varlığı sızmaz", async () => {
   await clearLimits();
-  await join(openPanel(s.url).auth, "Selin", "ilk-sifre-1", { email: "selin@example.com" });
+  await join(openPanel(s.url).auth, "Selin", "ilk-sifre-1", { email: "Selin@Example.com" });
+  await join(openPanel(s.url).auth, "Selin Mix", "ilk-sifre-1", { email: "selin@example.com" });
   const p = openPanel(s.url);
   s.mails.length = 0;
-  assert.equal((await p.auth.requestEmailCode("Olmayan Biri")).ok, true);
+  for (const kim of ["Olmayan Biri", "yok@example.com", ""]) assert.deepEqual(await p.auth.requestEmailCode(kim), { ok: true });
+  await s.settled();
   assert.equal(s.mails.length, 0);
-  await p.auth.requestEmailCode("Selin");
-  for (let i = 0; i < 50 && !s.mails.length; i++) await new Promise((r) => setTimeout(r, 20));
-  assert.equal(s.mails[0].body.to[0].email, "selin@example.com");
-  const sent = /kodun: (\d{8})/.exec(s.mails[0].body.textContent)[1];
-  await assert.rejects(p.auth.resetWithEmailCode("Selin", "00000000", "yeni-sifre-2", true), code("BAD_CODE"));
-  await p.auth.resetWithEmailCode("Selin", sent, "yeni-sifre-2", true);
-  await assert.rejects(p.auth.resetWithEmailCode("Selin", sent, "yeni-sifre-3", true), code("BAD_CODE"));
+  await p.auth.requestEmailCode(" SELIN@example.com ");
+  await s.settled();
+  assert.equal(s.mails.length, 1, "aynı adrese bağlı hesaplar tek e-postada");
+  assert.equal(s.mails[0].body.to[0].email, "Selin@Example.com");
+  await assert.rejects(p.auth.resetWithEmailCode("selin@example.com", "00000000", "yeni-sifre-2", true), code("BAD_CODE"));
+  const r = await p.auth.resetWithEmailCode("selin@example.com", codeFor(s.mails[0], "Selin Mix"), "yeni-sifre-2", true);
+  assert.equal(r.user.username, "Selin Mix", "panel kullanıcı adını öğrenir");
+  assert.ok(r.recoveryCode);
+  await openPanel(s.url).auth.login("Selin Mix", "yeni-sifre-2", true);
+  await openPanel(s.url).auth.login("Selin", "ilk-sifre-1", true);
+  await assert.rejects(p.auth.resetWithEmailCode("selin@example.com", codeFor(s.mails[0], "Selin Mix"), "yeni-sifre-3", true), code("BAD_CODE"));
+});
 
+test("hatırlatma istemenin sınırı yok; tek bir kod 5 yanlıştan sonra yanar, yenisi istenir", async () => {
+  await clearLimits();
+  const p = openPanel(s.url);
   s.mails.length = 0;
-  await p.auth.requestEmailCode("Selin");
-  for (let i = 0; i < 50 && !s.mails.length; i++) await new Promise((r) => setTimeout(r, 20));
-  const second = /kodun: (\d{8})/.exec(s.mails[0].body.textContent)[1];
+  for (let i = 0; i < 40; i++) await p.auth.requestEmailCode("Selin");
+  await s.settled();
+  assert.equal(s.mails.length, 40);
+  const last = codeFor(s.mails[39], "Selin");
   for (let i = 0; i < 5; i++) await assert.rejects(p.auth.resetWithEmailCode("Selin", "11111111", "yeni-sifre-4", true), code("BAD_CODE"));
-  await assert.rejects(p.auth.resetWithEmailCode("Selin", second, "yeni-sifre-4", true), code("BAD_CODE"));
+  await assert.rejects(p.auth.resetWithEmailCode("Selin", last, "yeni-sifre-4", true), code("BAD_CODE"));
+  await p.auth.requestEmailCode("Selin");
+  await s.settled();
+  await p.auth.resetWithEmailCode("Selin", codeFor(s.mails[40], "Selin"), "yeni-sifre-4", true);
+});
+
+test("ilk girişte kullanıcı adı da değiştirilebilir; başkasının adı alınamaz", async () => {
+  await admin(s.url, "import", { users: [{ username: "Eski Ad", key: deriveKey("Eski Ad", "eski-1234") }] });
+  const p = openPanel(s.url);
+  const setup = await p.auth.login("Eski Ad", "eski-1234", true);
+  await assert.rejects(p.auth.claim(setup, "SELİN", "benim-sifrem", "", true), code("USERNAME_TAKEN"));
+  await assert.rejects(p.auth.claim(setup, "x", "benim-sifrem", "", true), code("BAD_USERNAME"));
+  const r = await p.auth.claim(setup, "Yeni Ad", "benim-sifrem", "yeni@example.com", true);
+  assert.deepEqual([r.user.username, r.user.email], ["Yeni Ad", "yeni@example.com"]);
+  await openPanel(s.url).auth.login("yeni ad", "benim-sifrem", true);
+  await assert.rejects(openPanel(s.url).auth.login("Eski Ad", "eski-1234", true), code("BAD_LOGIN"));
+});
+
+test("yönetici hesabı yeniden oluşturur: eski şifre ve oturum düşer, kişi kendi bilgilerini belirler", async () => {
+  await clearLimits();
+  const old = openPanel(s.url);
+  await join(old.auth, "Unutan Kişi", "ilk-sifre-1");
+  const r = await admin(s.url, "create", { username: "unutan kişi", key: deriveKey("unutan kişi", "gecici-1") });
+  assert.deepEqual([r.created, r.username], [false, "Unutan Kişi"]);
+  assert.equal(await old.auth.verify(), "closed");
+  await assert.rejects(old.auth.login("Unutan Kişi", "ilk-sifre-1", true), code("BAD_LOGIN"));
+  await assert.rejects(join(openPanel(s.url).auth, "Unutan Kişi", "ele-gecir"), code("USERNAME_TAKEN"));
+  const p = openPanel(s.url);
+  await p.auth.claim(await p.auth.login("Unutan Kişi", "gecici-1", true), "Hatırlayan", "benim-sifrem", "", true);
+  await openPanel(s.url).auth.login("Hatırlayan", "benim-sifrem", true);
+  assert.equal((await admin(s.url, "create", { username: "Yepyeni", key: deriveKey("Yepyeni", "gecici-1") })).created, true);
+  assert.equal((await openPanel(s.url).auth.login("Yepyeni", "gecici-1", true)).mustChange, true);
 });
 
 test("hesap ayarları: şifre, e-posta ve kurtarma kodu mevcut şifreyi ister", async () => {
@@ -123,7 +167,7 @@ test("v2'den aktarılan hesap: eski şifre yalnızca yeni şifre belirletir", as
   await assert.rejects(join(openPanel(s.url).auth, "Eski Üye", "ele-gecir"), code("USERNAME_TAKEN"));
 
   await admin(s.url, "import", { users: [{ username: "Geç Kalan", key: deriveKey("Geç Kalan", "eski-1234") }] });
-  await s.db.prepare("UPDATE users SET created_at = ?1 WHERE username = 'Geç Kalan'").bind(Date.now() - 46 * 86400000).run();
+  await s.db.run("UPDATE odium.users SET claim_until = $1 WHERE username = 'Geç Kalan'", [Date.now() - 1000]);
   await assert.rejects(openPanel(s.url).auth.login("Geç Kalan", "eski-1234", true), code("LEGACY_EXPIRED"));
 });
 
@@ -165,7 +209,7 @@ test("veritabanında şifre, kod veya oturum anahtarı düz metin durmaz", async
   const p = openPanel(s.url);
   const { recoveryCode } = await join(p.auth, "Sızıntı Testi", "cok-gizli-sifre");
   const token = JSON.parse(p.storage.local.getItem("odium.session.v3")).token;
-  const dump = JSON.stringify([(await s.db.prepare("SELECT * FROM users").all()).results, (await s.db.prepare("SELECT * FROM sessions").all()).results]);
+  const dump = JSON.stringify([await s.db.all("SELECT * FROM odium.users", []), await s.db.all("SELECT * FROM odium.sessions", [])]);
   for (const secret of ["cok-gizli-sifre", deriveKey("Sızıntı Testi", "cok-gizli-sifre"), recoveryCode, token]) assert.ok(!dump.includes(secret));
 });
 

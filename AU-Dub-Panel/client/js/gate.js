@@ -44,7 +44,7 @@
     return { name: "password", label: label || "Şifren", type: "password", autocomplete: "new-password", hint: "En az " + MIN_PASSWORD + " karakter. Başka yerde kullanmadığın bir şey seç.", check: passwordProblem };
   }
   function emailField() {
-    return { name: "email", label: "E-posta", type: "email", optional: true, hint: "Şifreni unutursan sıfırlama kodu buraya gelir.", check: emailProblem };
+    return { name: "email", label: "E-posta", type: "email", optional: true, hint: "Kullanıcı adını ya da şifreni unutursan bu adresle kurtarırsın.", check: emailProblem };
   }
   function rememberBox() {
     var input = el("input", { type: "checkbox", onchange: function () { remember = input.checked; } });
@@ -87,13 +87,13 @@
       submit: function (v) {
         return Auth.login(v.username, v.password, remember).then(function (r) {
           keepName(v.username.trim());
-          if (r.mustChange) showClaim(r, v.username, v.password); else enter();
+          if (r.mustChange) showClaim(r, v.password); else enter();
         });
       }
     });
     draw("login", "Giriş yap", loginMessage, [form.node, links([
-      ["Şifremi unuttum", function () { showForgot(false); }],
-      info && info.registration === "kapali" ? null : ["Hesabım yok, kayıt ol", showRegister]
+      ["Giriş bilgimi unuttum", function () { showForgot(!!(info && info.mail)); }],
+      info && info.registration === "kapali" ? null : ["Kayıt ol", showRegister]
     ])], form);
   }
 
@@ -104,7 +104,7 @@
         needsInvite ? { name: "inviteCode", label: "Davet kodu", placeholder: "ODIUM-XXXX-XXXX", hint: "Stüdyo yöneticisinden iste." } : null,
         nameField({ hint: "Ekipte seni tanıdıkları ad.", check: nameProblem }),
         newPasswordField(),
-        info && info.mail ? emailField() : null
+        emailField()
       ].filter(Boolean),
       extra: [rememberBox()],
       button: "Hesabımı oluştur", busy: "Hesap oluşturuluyor…", errorHelp: errorHelp,
@@ -118,32 +118,33 @@
     draw("register", "Hesap oluştur", "", [form.node, links([["Zaten hesabım var", function () { showLogin(); }], ["Eski kullanıcı adım vardı", function () { openHelp("ilk-giris"); }]])], form);
   }
 
-  // v2'den gelen hesap: eski şifre yalnızca buraya kadar getirir.
-  function showClaim(setup, username, oldPassword) {
+  // İlk giriş: eski ya da yöneticinin verdiği geçici şifre yalnızca buraya kadar getirir.
+  function showClaim(setup, oldPassword) {
     var form = UI.form({
       fields: [
-        { name: "password", label: "Yeni şifren", type: "password", autocomplete: "new-password", hint: "En az " + MIN_PASSWORD + " karakter. Eski şifren artık geçmez.", check: function (value) {
-          return value === oldPassword ? "Eski şifreni kullanamazsın." : passwordProblem(value, { username: username });
+        nameField({ value: setup.user.username, hint: "İstersen değiştir. Bundan sonra bu adla gireceksin.", check: nameProblem }),
+        { name: "password", label: "Yeni şifren", type: "password", autocomplete: "new-password", hint: "En az " + MIN_PASSWORD + " karakter. Eski şifren artık geçmez.", check: function (value, all) {
+          return value === oldPassword ? "Eski şifreni kullanamazsın." : passwordProblem(value, all);
         } },
-        info && info.mail ? emailField() : null
+        setup.user.email ? null : emailField()
       ].filter(Boolean),
-      button: "Şifremi kaydet", busy: "Kaydediliyor…", errorHelp: errorHelp,
+      button: "Kaydet", busy: "Kaydediliyor…", errorHelp: errorHelp,
       submit: function (v) {
-        return Auth.claim(setup, username, v.password, v.email || "", remember).then(function (r) { showRecoveryCode(r.recoveryCode, !!v.email); });
+        return Auth.claim(setup, v.username, v.password, v.email || "", remember).then(function (r) { keepName(r.user.username); showRecoveryCode(r.recoveryCode, !!r.user.email); });
       }
     });
-    draw("claim", "Kendi şifreni belirle", "Eski hesabın yeni sisteme taşındı, " + setup.user.username + ". Bundan sonra şifreni yalnız sen bilirsin.", [form.node], form);
+    draw("claim", "Hoş geldin, " + setup.user.username, "Kullanıcı adını ve şifreni kendin belirle. Şifreni bundan sonra yalnız sen bilirsin.", [form.node], form);
   }
 
   function showForgot(byMail) {
     var tabs = info && info.mail ? el("div", { class: "seg" }, [
-      el("button", { type: "button", "aria-pressed": String(!byMail), text: "Kurtarma koduyla", onclick: function () { showForgot(false); } }),
-      el("button", { type: "button", "aria-pressed": String(!!byMail), text: "E-postayla", onclick: function () { showForgot(true); } })
+      el("button", { type: "button", "aria-pressed": String(!!byMail), text: "E-postayla", onclick: function () { showForgot(true); } }),
+      el("button", { type: "button", "aria-pressed": String(!byMail), text: "Kurtarma koduyla", onclick: function () { showForgot(false); } })
     ]) : null;
     var form = byMail ? UI.form({
-      fields: [nameField()],
-      button: "Kodu e-postama gönder", busy: "Gönderiliyor…", errorHelp: errorHelp,
-      submit: function (v) { return Auth.requestEmailCode(v.username).then(function () { keepName(v.username.trim()); showEmailCode(v.username); }); }
+      fields: [{ name: "identity", label: "E-posta adresin", autocomplete: "email", hint: "Hesabına ekli adres. Kullanıcı adını biliyorsan onu da yazabilirsin." }],
+      button: "E-postama gönder", busy: "Gönderiliyor…", errorHelp: errorHelp,
+      submit: function (v) { return Auth.requestEmailCode(v.identity).then(function () { showEmailCode(v.identity); }); }
     }) : UI.form({
       fields: [nameField(), { name: "code", label: "Kurtarma kodu", placeholder: "XXXX-XXXX-XXXX-XXXX", hint: "Kayıt olurken ya da şifreni son değiştirdiğinde verilen kod." }, newPasswordField("Yeni şifren")],
       extra: [rememberBox()],
@@ -152,20 +153,20 @@
         return Auth.resetWithRecovery(v.username, v.code, v.password, remember).then(function (r) { keepName(v.username.trim()); showRecoveryCode(r.recoveryCode, false); });
       }
     });
-    draw("forgot", "Şifreni sıfırla", byMail ? "Hesabına kayıtlı adrese 8 haneli bir kod gönderilir." : "", [tabs, form.node, links([["Girişe dön", function () { showLogin(); }], ["Kodum da yok", function () { openHelp("sifremi-unuttum"); }]])], form);
+    draw("forgot", "Giriş bilgini kurtar", byMail ? "Kullanıcı adın ve şifre sıfırlama kodun e-postana gelir." : "", [tabs, form.node, links([["Girişe dön", function () { showLogin(); }], [byMail ? "E-postam yok" : "Kodum da yok", function () { openHelp("sifremi-unuttum"); }]])], form);
   }
 
-  function showEmailCode(username) {
+  function showEmailCode(identity) {
     var form = UI.form({
       fields: [{ name: "code", label: "E-postadaki kod", placeholder: "12345678", hint: "20 dakika geçerli. Gelmediyse gereksiz (spam) klasörüne bak." }, {
         name: "password", label: "Yeni şifren", type: "password", autocomplete: "new-password", hint: "En az " + MIN_PASSWORD + " karakter.",
-        check: function (value) { return passwordProblem(value, { username: username }); }
+        check: function (value) { return passwordProblem(value); }
       }],
       extra: [rememberBox()],
       button: "Şifremi değiştir", busy: "Değiştiriliyor…", errorHelp: errorHelp,
-      submit: function (v) { return Auth.resetWithEmailCode(username, v.code, v.password, remember).then(function (r) { showRecoveryCode(r.recoveryCode, true); }); }
+      submit: function (v) { return Auth.resetWithEmailCode(identity, v.code, v.password, remember).then(function (r) { keepName(r.user.username); showRecoveryCode(r.recoveryCode, true); }); }
     });
-    draw("code", "Kodu yaz", "Bu hesapta e-posta kayıtlıysa kod birkaç dakika içinde gelir.", [form.node, links([["Yeni kod iste", function () { showForgot(true); }], ["Kurtarma koduyla sıfırla", function () { showForgot(false); }]])], form);
+    draw("code", "E-postana bak", "Bu bilgiye bağlı bir hesap varsa kullanıcı adın ve kodun birkaç dakika içinde gelir. Şifreni hatırlıyorsan kodsuz giriş yapabilirsin.", [form.node, links([["Yeniden gönder", function () { showForgot(true); }], ["Girişe dön", function () { showLogin(); }]])], form);
   }
 
   function recoveryCard(code) {
@@ -177,8 +178,8 @@
 
   function showRecoveryCode(code, hasMail) {
     var go = el("button", { class: "btn btn-primary block", type: "button", text: "Sakladım, panele gir", onclick: enter });
-    draw("recovery", "Bu kodu sakla", "Şifreni unutursan yenisini bu kodla kendin belirlersin. Kod bir daha gösterilmez; not defterine ya da telefonuna kaydet." +
-      (hasMail ? " Kodu kaybedersen e-postana gelen kodla da sıfırlayabilirsin." : ""), [recoveryCard(code), go]);
+    draw("recovery", "Bu kodu sakla", "Kullanıcı adın: " + Auth.user().username + ". Şifreni unutursan yenisini bu kodla kendin belirlersin. Kod bir daha gösterilmez; not defterine ya da telefonuna kaydet." +
+      (hasMail && info && info.mail ? " Kodu kaybedersen e-postanla da kurtarabilirsin." : ""), [recoveryCard(code), go]);
   }
 
   function showNoServer(checking) {

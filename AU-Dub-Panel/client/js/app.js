@@ -1384,7 +1384,7 @@
     });
   }
   function openEmail() {
-    var view = accountForm("E-posta adresim", "Şifreni unutursan sıfırlama kodu bu adrese gelir. Başka bir şey gönderilmez.", {
+    var view = accountForm("E-posta adresim", "Giriş bilgini unutursan kullanıcı adın ve sıfırlama kodun bu adrese gelir. Başka bir şey gönderilmez.", {
       fields: [{ name: "email", label: "E-posta", type: "email", optional: true, value: Auth.user().email, hint: "Silmek için boş bırak." }, CURRENT_FIELD],
       button: "Kaydet", busy: "Kaydediliyor",
       submit: function (v) { return Auth.changeEmail(v.current, v.email).then(function () { view.sheet.close(); setStatus("ok", "E-posta adresin kaydedildi."); }); }
@@ -1398,11 +1398,11 @@
   }
 
   $("accountBtn").addEventListener("click", function () {
-    var user = Auth.user(), info = Gate.serverInfo();
+    var user = Auth.user();
     if (!user) return;
     var sheet = UI.sheet({ title: user.username, body: [el("ul", { class: "menu" }, [
       ["Şifremi değiştir", "", openPassword],
-      (info && info.mail) || user.email ? ["E-posta adresim", user.email || "eklenmemiş", openEmail] : null,
+      ["E-posta adresim", user.email || "eklenmemiş", openEmail],
       ["Yeni kurtarma kodu al", user.hasRecovery ? "" : "henüz yok", openRecovery],
       ["Güncelleme var mı bak", "sürüm " + CURRENT_VERSION, function (b) {
         b.lastChild.textContent = "bakılıyor";

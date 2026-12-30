@@ -60,7 +60,7 @@
 
   function cleanUrl(url) {
     var u = String(url || "").trim().replace(/\/+$/, "");
-    return /^https:\/\/[^\s/]+$/.test(u) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(u) ? u : "";
+    return /^https:\/\/[^\s/]+(\/[\w./-]+)?$/.test(u) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/[\w./-]+)?$/.test(u) ? u : "";
   }
 
   // Güncelleme dosyasından gelen adres; bir sonraki açılış için saklanır.
@@ -168,10 +168,10 @@
     }).then(function (data) { return accept(data, form.remember); });
   }
 
-  // v2'den gelen hesabın ilk girişi: eski şifre yerine kendi şifresi.
+  // İlk giriş: geçici ya da eski bilgiler yerine kendi kullanıcı adı ve şifresi.
   function claim(setup, username, newPassword, email, remember) {
     return deriveKey(username, newPassword).then(function (key) {
-      return call("POST", "/v1/password", { newKey: key, email: email, remember: !!remember }, setup.token);
+      return call("POST", "/v1/password", { username: username, newKey: key, email: email, remember: !!remember }, setup.token);
     }).then(function (data) { return accept(data, remember); });
   }
 
@@ -181,12 +181,13 @@
     }).then(function (data) { return accept(data, remember); });
   }
 
-  function requestEmailCode(username) { return call("POST", "/v1/reset/email", { username: username }); }
+  // identity: e-posta adresi ya da kullanıcı adı. E-postada kullanıcı adı ve kod birlikte gelir.
+  function requestEmailCode(identity) { return call("POST", "/v1/reset/email", { identity: identity }); }
 
-  function resetWithEmailCode(username, code, newPassword, remember) {
-    return deriveKey(username, newPassword).then(function (key) {
-      return call("POST", "/v1/reset/code", { username: username, code: code, newKey: key, remember: !!remember });
-    }).then(function (data) { return accept(data, remember); });
+  function resetWithEmailCode(identity, code, newPassword, remember) {
+    return call("POST", "/v1/reset/code", { identity: identity, code: code }).then(function (setup) {
+      return claim(setup, setup.user.username, newPassword, "", remember);
+    });
   }
 
   function changePassword(current, next) {

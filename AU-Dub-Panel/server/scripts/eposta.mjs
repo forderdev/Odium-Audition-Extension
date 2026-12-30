@@ -1,9 +1,8 @@
-// Şifre sıfırlama kodunu e-postayla göndermeyi açar:  npm run eposta
-import { createInterface } from "node:readline/promises";
-import { die, readSecrets, wrangler } from "./ortak.mjs";
+// Kullanıcı adını ve şifre sıfırlama kodunu e-postayla göndermeyi açar:  npm run eposta
+import { ask, die, readSecrets, requireToken, supabase } from "./ortak.mjs";
 
-const secrets = readSecrets();
-if (!secrets.url) die("Önce 'npm run kur' çalıştır.");
+const { ref } = readSecrets();
+if (!ref) die("Önce 'npm run kur' çalıştır.");
 
 console.log(`
 E-posta göndermek için ücretsiz bir servis gerekiyor:
@@ -13,14 +12,11 @@ E-posta göndermek için ücretsiz bir servis gerekiyor:
   2) Resend (resend.com)  odiumtr.com gibi bir alan adını doğrulayabiliyorsan.
                           API Keys'ten anahtar oluştur (re_ ile başlar).
 `);
-const rl = createInterface({ input: process.stdin, output: process.stdout });
-const key = (await rl.question("API anahtarı: ")).trim();
-const from = (await rl.question("Gönderen adres (serviste doğruladığın): ")).trim();
-rl.close();
-
+await requireToken();
+const key = process.env.ODIUM_MAIL_KEY || await ask("API anahtarı: ");
+const from = process.env.ODIUM_MAIL_FROM || await ask("Gönderen adres (serviste doğruladığın): ");
 const name = key.startsWith("re_") ? "RESEND_API_KEY" : key.startsWith("xkeysib-") ? "BREVO_API_KEY" : "";
 if (!name) die("Anahtar tanınmadı. Resend anahtarı re_, Brevo anahtarı xkeysib- ile başlar.");
 if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(from)) die("Gönderen adres geçerli değil.");
-wrangler(["secret", "put", name], { input: key, capture: true });
-wrangler(["secret", "put", "MAIL_FROM"], { input: from, capture: true });
-console.log("\nTamam. Panelde 'Şifremi unuttum' ekranında e-posta seçeneği artık görünecek.");
+await supabase("POST", "/v1/projects/" + ref + "/secrets", [{ name, value: key }, { name: "MAIL_FROM", value: from }]);
+console.log("\nTamam. Panelde 'Giriş bilgimi unuttum' ekranında e-posta seçeneği artık görünecek.");

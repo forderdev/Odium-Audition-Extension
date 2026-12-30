@@ -1,7 +1,8 @@
-// Odium Audition Plugin hesap sunucusu (Cloudflare Worker + D1).
+// Odium Audition Plugin hesap sunucusu (Supabase Edge Function + Postgres).
+// Giriş noktası main.js; burada yalnızca kurallar var ve testler bunu doğrudan çalıştırır.
 //
 // Şifre panelden hiç çıkmaz: panel PBKDF2 ile bir anahtar türetir ve onu yollar (pahalı kısım
-// kullanıcının bilgisayarında kalır, ücretsiz planın 10 ms işlemci sınırı aşılmaz). Sunucu bu
+// kullanıcının bilgisayarında kalır). Sunucu bu
 // anahtarı kullanıcıya özel tuz ve yalnızca sunucuda duran PEPPER ile karmalayıp saklar:
 // veritabanı tek başına sızsa şifre denemeye yetmez.
 
@@ -17,6 +18,7 @@ const REMEMBER_TTL = 180 * DAY;
 const SHORT_TTL = 2 * DAY;
 const SETUP_TTL = 20 * MINUTE;
 const LEGACY_CLAIM_WINDOW = 45 * DAY; // aktarılan eski hesabın eski şifreyle açılabileceği süre
+const TEMP_PASSWORD_WINDOW = 14 * DAY; // yöneticinin yeniden oluşturduğu hesabın geçici şifresi
 const EMAIL_CODE_TTL = 20 * MINUTE;
 const MAX_BODY = 512 * 1024;
 
@@ -52,6 +54,16 @@ function requireKey(value, field) {
   return value;
 }
 
+function cleanName(value) {
+  const problem = usernameProblem(value);
+  if (problem) throw new ApiError(400, "BAD_USERNAME", problem);
+  return String(value).normalize("NFKC").trim().replace(/\s+/g, " ");
+}
+
+function nameTaken() {
+  return new ApiError(409, "USERNAME_TAKEN", "Bu kullanıcı adı alınmış. Başka bir ad dene.");
+}
+
 function cleanEmail(value) {
   const email = String(value == null ? "" : value).trim();
   if (!email) return null;
@@ -72,11 +84,10 @@ function codeHash(env, userId, kind, code) {
 // Deneme sayacı: pencere içinde `max` denemeden sonra 429.
 async function hit(env, key, max, windowMs) {
   const now = Date.now();
-  const row = await env.DB.prepare(
-    "INSERT INTO limits (key, count, reset_at) VALUES (?1, 1, ?2) ON CONFLICT(key) DO UPDATE SET " +
-    "count = CASE WHEN reset_at <= ?3 THEN 1 ELSE count + 1 END, " +
-    "reset_at = CASE WHEN reset_at <= ?3 THEN ?2 ELSE reset_at END RETURNING count, reset_at"
-  ).bind(key, now + windowMs, now).first();
+  const row = await env.DB.one(
+    "INSERT INTO odium.limits AS l (key, count, reset_at) VALUES ($1, 1, $2) ON CONFLICT (key) DO UPDATE SET " +
+    "count = CASE WHEN l.reset_at <= $3 THEN 1 ELSE l.count + 1 END, " +
+    "reset_at = CASE WHEN l.reset_at <= $3 THEN $2 ELSE l.reset_at END RETURNING count, reset_at", [key, now + windowMs, now]);
   if (row.count > max) {
     const minutes = Math.max(1, Math.ceil((row.reset_at - now) / MINUTE));
     throw new ApiError(429, "TOO_MANY", "Çok fazla deneme yapıldı. " + minutes + " dakika sonra tekrar dene.", { retryMinutes: minutes });
@@ -84,20 +95,30 @@ async function hit(env, key, max, windowMs) {
 }
 
 function clearHits(env, key) {
-  return env.DB.prepare("DELETE FROM limits WHERE key = ?1").bind(key).run();
+  return env.DB.run("DELETE FROM odium.limits WHERE key = $1", [key]);
 }
 
 async function setting(env, key, fallback) {
-  const row = await env.DB.prepare("SELECT value FROM settings WHERE key = ?1").bind(key).first();
+  const row = await env.DB.one("SELECT value FROM odium.settings WHERE key = $1", [key]);
   return row ? row.value : fallback;
 }
 
 function setSetting(env, key, value) {
-  return env.DB.prepare("INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2").bind(key, value).run();
+  return env.DB.run("INSERT INTO odium.settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = $2", [key, value]);
+}
+
+// Süresi dolan oturum, kod ve sayaçlar. Başarılı her girişten sonra, yanıtı bekletmeden çalışır.
+function sweep(env) {
+  const now = Date.now();
+  return env.DB.tx([
+    ["DELETE FROM odium.sessions WHERE expires_at <= $1", [now]],
+    ["DELETE FROM odium.email_codes WHERE expires_at <= $1", [now]],
+    ["DELETE FROM odium.limits WHERE reset_at <= $1", [now]]
+  ]);
 }
 
 function findUser(env, username) {
-  return env.DB.prepare("SELECT * FROM users WHERE username_key = ?1").bind(usernameKey(username)).first();
+  return env.DB.one("SELECT * FROM odium.users WHERE username_key = $1", [usernameKey(username)]);
 }
 
 function publicUser(user) {
@@ -107,8 +128,7 @@ function publicUser(user) {
 async function openSession(env, userId, ttl, scope) {
   const token = toBase64Url(randomBytes(32));
   const now = Date.now();
-  await env.DB.prepare("INSERT INTO sessions (token_hash, user_id, scope, created_at, expires_at, ttl) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
-    .bind(await sha256(token), userId, scope || "full", now, now + ttl, ttl).run();
+  await env.DB.run("INSERT INTO odium.sessions (token_hash, user_id, scope, created_at, expires_at, ttl) VALUES ($1, $2, $3, $4, $5, $6)", [await sha256(token), userId, scope || "full", now, now + ttl, ttl]);
   return token;
 }
 
@@ -117,12 +137,10 @@ async function requireSession(req, env, allowSetup) {
   const expired = () => new ApiError(401, "SESSION_EXPIRED", "Oturumun kapanmış. Yeniden giriş yap.");
   if (!m) throw expired();
   const tokenHash = await sha256(m[1]);
-  const row = await env.DB.prepare(
-    "SELECT u.*, s.scope AS s_scope, s.expires_at AS s_expires, s.ttl AS s_ttl FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?1"
-  ).bind(tokenHash).first();
+  const row = await env.DB.one("SELECT u.*, s.scope AS s_scope, s.expires_at AS s_expires, s.ttl AS s_ttl FROM odium.sessions s JOIN odium.users u ON u.id = s.user_id WHERE s.token_hash = $1", [tokenHash]);
   if (!row || row.s_expires <= Date.now()) throw expired();
   if (row.disabled) throw new ApiError(403, "ACCOUNT_DISABLED", "Bu hesap kapatılmış. Stüdyo yöneticisine yaz.");
-  if (row.s_scope === "setup" && !allowSetup) throw new ApiError(403, "MUST_CHANGE", "Önce yeni şifreni belirle.");
+  if (row.s_scope === "setup" && !allowSetup) throw new ApiError(403, "MUST_CHANGE", "Önce giriş bilgilerini belirle.");
   return { user: row, tokenHash };
 }
 
@@ -133,15 +151,21 @@ async function verifyKey(env, user, key) {
 }
 
 // Yeni şifre + yeni kurtarma kodu yazar, bütün eski oturumları kapatır, yeni oturum açar.
+// Kullanıcı adı ya da e-posta değiştiyse `user` içindeki yeni değerler de aynı işlemde yazılır.
 async function replaceCredentials(env, user, newKey, remember) {
   const salt = toBase64Url(randomBytes(16));
   const recoveryCode = readableCode(4, 4);
-  await env.DB.batch([
-    env.DB.prepare("UPDATE users SET salt = ?2, pass_hash = ?3, recovery_hash = ?4, must_change = 0, last_login_at = ?5 WHERE id = ?1")
-      .bind(user.id, salt, await passHash(env, salt, newKey), await codeHash(env, user.id, "recovery", recoveryCode), Date.now()),
-    env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(user.id),
-    env.DB.prepare("DELETE FROM email_codes WHERE user_id = ?1").bind(user.id)
-  ]);
+  try {
+    await env.DB.tx([
+      ["UPDATE odium.users SET username = $2, username_key = $3, email = $4, salt = $5, pass_hash = $6, recovery_hash = $7, must_change = 0, claim_until = NULL, last_login_at = $8 WHERE id = $1",
+        [user.id, user.username, usernameKey(user.username), user.email || null, salt, await passHash(env, salt, newKey), await codeHash(env, user.id, "recovery", recoveryCode), Date.now()]],
+      ["DELETE FROM odium.sessions WHERE user_id = $1", [user.id]],
+      ["DELETE FROM odium.email_codes WHERE user_id = $1", [user.id]]
+    ]);
+  } catch (e) {
+    if (e && e.code === "23505") throw nameTaken(); // ad o anda başkasında
+    throw e;
+  }
   const token = await openSession(env, user.id, remember ? REMEMBER_TTL : SHORT_TTL);
   return { ok: true, token, recoveryCode, user: { ...publicUser(user), hasRecovery: true } };
 }
@@ -168,39 +192,35 @@ async function register({ env, body, ip }) {
       throw new ApiError(403, "BAD_INVITE", "Davet kodu yanlış. Kodu stüdyo yöneticisinden iste.");
     }
   }
-  const problem = usernameProblem(body.username);
-  if (problem) throw new ApiError(400, "BAD_USERNAME", problem);
+  const username = cleanName(body.username);
   const key = requireKey(body.key, "key");
   const email = cleanEmail(body.email);
 
-  const taken = () => new ApiError(409, "USERNAME_TAKEN", "Bu kullanıcı adı alınmış. Başka bir ad dene.");
-  let user = await findUser(env, body.username);
-  if (user && user.disabled) throw taken();
-  if (user && !user.must_change) throw taken();
+  let user = await findUser(env, username);
   if (user) {
-    // v2'den aktarılmış ama hiç sahiplenilmemiş hesap: davet kodu olan sahibi alabilir.
-    await env.DB.prepare("UPDATE users SET email = ?2 WHERE id = ?1").bind(user.id, email).run();
+    // Davet koduyla yalnızca hiç kullanılmamış (v2'den aktarılmış) hesap alınabilir.
+    if (user.disabled || !user.must_change || user.last_login_at) throw nameTaken();
+    user.username = username;
     user.email = email;
   } else {
     user = {
       id: crypto.randomUUID(),
-      username: String(body.username).normalize("NFKC").trim().replace(/\s+/g, " "),
+      username,
       email,
       created_at: Date.now()
     };
     // must_change = 1 ile açılır; şifre bir sonraki adımda yazılır. Araya hata girerse ad kilitli kalmaz.
     try {
-      await env.DB.prepare("INSERT INTO users (id, username, username_key, salt, pass_hash, email, must_change, created_at) VALUES (?1, ?2, ?3, '-', '-', ?4, 1, ?5)")
-        .bind(user.id, user.username, usernameKey(user.username), email, user.created_at).run();
+      await env.DB.run("INSERT INTO odium.users (id, username, username_key, salt, pass_hash, email, must_change, created_at) VALUES ($1, $2, $3, '-', '-', $4, 1, $5)", [user.id, user.username, usernameKey(user.username), email, user.created_at]);
     } catch (e) {
-      if (/UNIQUE/i.test(String(e && e.message))) throw taken();
+      if (e && e.code === "23505") throw nameTaken(); // aynı ad o anda başkası tarafından alındı
       throw e;
     }
   }
   return replaceCredentials(env, user, key, body.remember);
 }
 
-async function login({ env, body, ip }) {
+async function login({ env, ctx, body, ip }) {
   const key = requireKey(body.key, "key");
   const name = usernameKey(body.username);
   const pairLimit = "login:" + ip + ":" + (await sha256(name)).slice(0, 22);
@@ -213,12 +233,15 @@ async function login({ env, body, ip }) {
   await clearHits(env, pairLimit);
 
   if (user.must_change) {
-    if (Date.now() - user.created_at > LEGACY_CLAIM_WINDOW) {
-      throw new ApiError(403, "LEGACY_EXPIRED", "Eski şifreyle geçiş süresi doldu. Aynı kullanıcı adıyla ve davet koduyla yeniden kayıt ol.");
+    if (Date.now() > user.claim_until) {
+      throw new ApiError(403, "LEGACY_EXPIRED", user.last_login_at
+        ? "Geçici şifrenin süresi doldu. Yöneticiden yenisini iste."
+        : "Eski şifreyle geçiş süresi doldu. Aynı kullanıcı adıyla ve davet koduyla yeniden kayıt ol.");
     }
     return { ok: true, mustChange: true, token: await openSession(env, user.id, SETUP_TTL, "setup"), user: publicUser(user) };
   }
-  await env.DB.prepare("UPDATE users SET last_login_at = ?2 WHERE id = ?1").bind(user.id, Date.now()).run();
+  await env.DB.run("UPDATE odium.users SET last_login_at = $2 WHERE id = $1", [user.id, Date.now()]);
+  ctx.waitUntil(sweep(env).catch((e) => console.error(e.message)));
   return { ok: true, token: await openSession(env, user.id, body.remember ? REMEMBER_TTL : SHORT_TTL), user: publicUser(user) };
 }
 
@@ -226,14 +249,14 @@ async function me({ req, env }) {
   const { user, tokenHash } = await requireSession(req, env);
   // Kullanılan oturum uzar; ömrünün yarısı geçmeden veritabanına yazılmaz.
   if (user.s_expires - Date.now() < user.s_ttl / 2) {
-    await env.DB.prepare("UPDATE sessions SET expires_at = ?2 WHERE token_hash = ?1").bind(tokenHash, Date.now() + user.s_ttl).run();
+    await env.DB.run("UPDATE odium.sessions SET expires_at = $2 WHERE token_hash = $1", [tokenHash, Date.now() + user.s_ttl]);
   }
   return { ok: true, user: publicUser(user) };
 }
 
 async function logout({ req, env }) {
   const { tokenHash } = await requireSession(req, env, true);
-  await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?1").bind(tokenHash).run();
+  await env.DB.run("DELETE FROM odium.sessions WHERE token_hash = $1", [tokenHash]);
   return { ok: true };
 }
 
@@ -244,17 +267,20 @@ async function confirmPassword(env, user, key) {
   await clearHits(env, limit);
 }
 
+// Üç yoldan gelinir: ilk giriş (must_change), e-posta kodu ('setup' oturumu) ya da hesap ayarları.
 async function changePassword({ req, env, body }) {
   const { user } = await requireSession(req, env, true);
   const newKey = requireKey(body.newKey, "newKey");
   if (user.must_change) {
     if (await verifyKey(env, user, newKey)) throw new ApiError(400, "SAME_PASSWORD", "Eski şifreni kullanamazsın. Yeni bir şifre belirle.");
-    const email = cleanEmail(body.email);
-    if (email) {
-      await env.DB.prepare("UPDATE users SET email = ?2 WHERE id = ?1").bind(user.id, email).run();
-      user.email = email;
+    if (body.username) {
+      const username = cleanName(body.username);
+      const owner = await findUser(env, username);
+      if (owner && owner.id !== user.id) throw nameTaken();
+      user.username = username;
     }
-  } else {
+    user.email = cleanEmail(body.email) || user.email;
+  } else if (user.s_scope !== "setup") {
     await confirmPassword(env, user, body.currentKey);
   }
   return replaceCredentials(env, user, newKey, body.remember);
@@ -264,7 +290,7 @@ async function changeEmail({ req, env, body }) {
   const { user } = await requireSession(req, env);
   await confirmPassword(env, user, body.currentKey);
   const email = cleanEmail(body.email);
-  await env.DB.prepare("UPDATE users SET email = ?2 WHERE id = ?1").bind(user.id, email).run();
+  await env.DB.run("UPDATE odium.users SET email = $2 WHERE id = $1", [user.id, email]);
   return { ok: true, user: publicUser({ ...user, email }) };
 }
 
@@ -272,8 +298,7 @@ async function newRecoveryCode({ req, env, body }) {
   const { user } = await requireSession(req, env);
   await confirmPassword(env, user, body.currentKey);
   const recoveryCode = readableCode(4, 4);
-  await env.DB.prepare("UPDATE users SET recovery_hash = ?2 WHERE id = ?1")
-    .bind(user.id, await codeHash(env, user.id, "recovery", recoveryCode)).run();
+  await env.DB.run("UPDATE odium.users SET recovery_hash = $2 WHERE id = $1", [user.id, await codeHash(env, user.id, "recovery", recoveryCode)]);
   return { ok: true, recoveryCode };
 }
 
@@ -288,36 +313,50 @@ async function resetWithRecovery({ env, body, ip }) {
   return replaceCredentials(env, user, newKey, body.remember);
 }
 
-async function requestEmailCode({ env, ctx, body, ip }) {
-  if (!mailEnabled(env)) throw new ApiError(501, "MAIL_OFF", "Bu sunucuda e-posta ile sıfırlama kapalı. Kurtarma kodunu kullan.");
-  await hit(env, "mail:" + ip, 10, HOUR);
-  const user = await findUser(env, body.username);
-  if (user && user.email && !user.disabled) {
-    // Hesaba özel sınır sessizce uygulanır: hata dönmek hesabın varlığını ele verirdi.
-    try { await hit(env, "mail-user:" + user.id, 4, HOUR); } catch (e) { return { ok: true }; }
+// "E-posta ya da kullanıcı adı": aynı adrese bağlı birden çok hesap olabilir.
+async function findByIdentity(env, identity) {
+  const text = String(identity == null ? "" : identity).trim();
+  if (text.includes("@")) return env.DB.all("SELECT * FROM odium.users WHERE lower(email) = lower($1) AND disabled = 0 ORDER BY username_key", [text]);
+  const user = await findUser(env, text);
+  return user && !user.disabled ? [user] : [];
+}
+
+async function mailCodes(env, identity) {
+  const users = (await findByIdentity(env, identity)).filter((u) => u.email);
+  if (!users.length) return;
+  const lines = [];
+  for (const user of users) {
     const code = digitCode(8);
-    await env.DB.prepare(
-      "INSERT INTO email_codes (user_id, code_hash, expires_at, attempts) VALUES (?1, ?2, ?3, 0) ON CONFLICT(user_id) DO UPDATE SET code_hash = ?2, expires_at = ?3, attempts = 0"
-    ).bind(user.id, await codeHash(env, user.id, "email", code), Date.now() + EMAIL_CODE_TTL).run();
-    const text = "Merhaba " + user.username + ",\n\nOdium Audition Plugin şifre sıfırlama kodun: " + code +
-      "\n\nKod 20 dakika geçerli. Bu isteği sen yapmadıysan bu e-postayı yok say; şifren değişmedi.\n\nOdium Stüdyo";
-    // Yanıt gönderimi beklemez: süre farkı hesabın varlığını ele vermesin.
-    ctx.waitUntil(sendMail(env, user.email, "Şifre sıfırlama kodun: " + code, text).catch((e) => console.error(e.message)));
+    await env.DB.run(
+      "INSERT INTO odium.email_codes (user_id, code_hash, expires_at, attempts) VALUES ($1, $2, $3, 0) ON CONFLICT (user_id) DO UPDATE SET code_hash = $2, expires_at = $3, attempts = 0",
+      [user.id, await codeHash(env, user.id, "email", code), Date.now() + EMAIL_CODE_TTL]);
+    lines.push("Kullanıcı adın: " + user.username + "\nSıfırlama kodun: " + code);
   }
+  await sendMail(env, users[0].email, "Odium Audition giriş bilgilerin",
+    "Merhaba,\n\n" + lines.join("\n\n") +
+    "\n\nŞifreni hatırlıyorsan bu adla giriş yapman yeterli. Hatırlamıyorsan kodu panele yazıp yeni şifreni belirle. Kod 20 dakika geçerli." +
+    "\n\nBu isteği sen yapmadıysan bu e-postayı yok say; şifren değişmedi.\n\nOdium Stüdyo");
+}
+
+// Kaç kez istendiği sınırlanmaz. Yanıt hep aynıdır ve gönderimi beklemez: hesabın varlığını ele vermesin.
+async function requestEmailCode({ env, ctx, body }) {
+  if (!mailEnabled(env)) throw new ApiError(501, "MAIL_OFF", "Bu sunucuda e-postayla kurtarma kapalı. Kurtarma kodunu kullan ya da yöneticiye yaz.");
+  ctx.waitUntil(mailCodes(env, body.identity).catch((e) => console.error(e.message)));
   return { ok: true };
 }
 
-async function resetWithEmailCode({ env, body, ip }) {
-  await hit(env, "reset:" + ip, 20, HOUR);
-  const newKey = requireKey(body.newKey, "newKey");
-  const bad = () => new ApiError(403, "BAD_CODE", "Kod yanlış ya da süresi dolmuş. Yeni kod isteyebilirsin.");
-  const user = await findUser(env, body.username);
-  if (!user || user.disabled) throw bad();
-  // Deneme hakkı önce düşülür: aynı anda gelen istekler 5 deneme sınırını aşamasın.
-  const row = await env.DB.prepare("UPDATE email_codes SET attempts = attempts + 1 WHERE user_id = ?1 RETURNING code_hash, expires_at, attempts").bind(user.id).first();
-  if (!row || row.expires_at <= Date.now() || row.attempts > 5) throw bad();
-  if (!sameHash(await codeHash(env, user.id, "email", body.code), row.code_hash)) throw bad();
-  return replaceCredentials(env, user, newKey, body.remember);
+// Doğru kod, yalnızca yeni şifre belirleyebilen kısa bir oturum açar ve kullanıcı adını bildirir.
+async function openWithEmailCode({ env, body, ip }) {
+  await hit(env, "reset:" + ip, 60, HOUR);
+  for (const user of await findByIdentity(env, body.identity)) {
+    // Deneme hakkı önce düşülür: aynı anda gelen istekler 5 deneme sınırını aşamasın.
+    const row = await env.DB.one("UPDATE odium.email_codes SET attempts = attempts + 1 WHERE user_id = $1 RETURNING code_hash, expires_at, attempts", [user.id]);
+    if (!row || row.expires_at <= Date.now() || row.attempts > 5) continue;
+    if (!sameHash(await codeHash(env, user.id, "email", body.code), row.code_hash)) continue;
+    await env.DB.run("DELETE FROM odium.email_codes WHERE user_id = $1", [user.id]);
+    return { ok: true, token: await openSession(env, user.id, SETUP_TTL, "setup"), user: publicUser(user) };
+  }
+  throw new ApiError(403, "BAD_CODE", "Kod yanlış ya da süresi dolmuş. Yeni kod isteyebilirsin.");
 }
 
 /* ------------------------------ yönetim ------------------------------ */
@@ -337,10 +376,9 @@ async function adminTarget({ env, body }) {
 
 const admin = {
   async users({ env }) {
-    const { results } = await env.DB.prepare(
-      "SELECT username, email IS NOT NULL AS has_email, must_change, disabled, created_at, last_login_at FROM users ORDER BY username_key"
-    ).all();
-    return { ok: true, users: results };
+    const users = await env.DB.all(
+      "SELECT username, email IS NOT NULL AS has_email, must_change, disabled, created_at, last_login_at FROM odium.users ORDER BY username_key", []);
+    return { ok: true, users };
   },
   async invite({ env, body }) {
     if (body.mode) {
@@ -353,23 +391,40 @@ const admin = {
   async recovery(c) {
     const user = await adminTarget(c);
     const recoveryCode = readableCode(4, 4);
-    await c.env.DB.prepare("UPDATE users SET recovery_hash = ?2 WHERE id = ?1")
-      .bind(user.id, await codeHash(c.env, user.id, "recovery", recoveryCode)).run();
+    await c.env.DB.run("UPDATE odium.users SET recovery_hash = $2 WHERE id = $1", [user.id, await codeHash(c.env, user.id, "recovery", recoveryCode)]);
     return { ok: true, username: user.username, recoveryCode };
+  },
+  // Hesabı geçici şifreyle yeniden oluşturur (yoksa açar). Kişi ilk girişte adını ve şifresini kendi belirler.
+  async create({ env, body }) {
+    const username = cleanName(body.username);
+    const salt = toBase64Url(randomBytes(16));
+    const hash = await passHash(env, salt, requireKey(body.key, "key"));
+    const until = Date.now() + TEMP_PASSWORD_WINDOW;
+    const old = await findUser(env, username);
+    if (old) {
+      await env.DB.tx([
+        ["UPDATE odium.users SET salt = $2, pass_hash = $3, recovery_hash = NULL, must_change = 1, claim_until = $4, disabled = 0 WHERE id = $1", [old.id, salt, hash, until]],
+        ["DELETE FROM odium.sessions WHERE user_id = $1", [old.id]],
+        ["DELETE FROM odium.email_codes WHERE user_id = $1", [old.id]]
+      ]);
+    } else {
+      await env.DB.run("INSERT INTO odium.users (id, username, username_key, salt, pass_hash, must_change, claim_until, created_at) VALUES ($1, $2, $3, $4, $5, 1, $6, $7)",
+        [crypto.randomUUID(), username, usernameKey(username), salt, hash, until, Date.now()]);
+    }
+    return { ok: true, username: old ? old.username : username, created: !old };
   },
   async disable(c) {
     const user = await adminTarget(c);
     const off = c.body.disabled ? 1 : 0;
-    await c.env.DB.batch([
-      c.env.DB.prepare("UPDATE users SET disabled = ?2 WHERE id = ?1").bind(user.id, off),
-      c.env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1 AND ?2 = 1").bind(user.id, off)
+    await c.env.DB.tx([
+      ["UPDATE odium.users SET disabled = $2 WHERE id = $1", [user.id, off]],
+      ["DELETE FROM odium.sessions WHERE user_id = $1 AND $2 = 1", [user.id, off]]
     ]);
     return { ok: true, username: user.username, disabled: !!off };
   },
   async remove(c) {
     const user = await adminTarget(c);
-    await c.env.DB.batch(["sessions", "email_codes"].map((t) => c.env.DB.prepare("DELETE FROM " + t + " WHERE user_id = ?1").bind(user.id))
-      .concat(c.env.DB.prepare("DELETE FROM users WHERE id = ?1").bind(user.id)));
+    await c.env.DB.run("DELETE FROM odium.users WHERE id = $1", [user.id]); // oturum ve kodlar da silinir (cascade)
     return { ok: true, username: user.username };
   },
   // v2'nin koda gömülü hesapları. Var olan kullanıcıya dokunmaz; tekrar çalıştırmak güvenlidir.
@@ -380,10 +435,8 @@ const admin = {
       const name = String(u.username || "").normalize("NFKC").trim();
       if (!usernameKey(name) || name.length > 64) continue;
       const salt = toBase64Url(randomBytes(16));
-      const r = await env.DB.prepare(
-        "INSERT INTO users (id, username, username_key, salt, pass_hash, must_change, created_at) VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6) ON CONFLICT(username_key) DO NOTHING"
-      ).bind(crypto.randomUUID(), name, usernameKey(name), salt, await passHash(env, salt, requireKey(u.key, "key")), Date.now()).run();
-      added += r.meta.changes;
+      const r = await env.DB.run("INSERT INTO odium.users (id, username, username_key, salt, pass_hash, must_change, claim_until, created_at) VALUES ($1, $2, $3, $4, $5, 1, $6, $7) ON CONFLICT(username_key) DO NOTHING", [crypto.randomUUID(), name, usernameKey(name), salt, await passHash(env, salt, requireKey(u.key, "key")), Date.now() + LEGACY_CLAIM_WINDOW, Date.now()]);
+      added += r;
     }
     return { ok: true, added, skipped: list.length - added };
   }
@@ -402,11 +455,16 @@ const ROUTES = {
   "POST /v1/recovery-code": newRecoveryCode,
   "POST /v1/reset/recovery": resetWithRecovery,
   "POST /v1/reset/email": requestEmailCode,
-  "POST /v1/reset/code": resetWithEmailCode
+  "POST /v1/reset/code": openWithEmailCode
 };
 
+function clientIp(req) {
+  return req.headers.get("cf-connecting-ip") || (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "yerel";
+}
+
 async function handle(req, env, ctx) {
-  const path = new URL(req.url).pathname.replace(/\/+$/, "");
+  // Supabase adresin başına fonksiyon adını ekler: /odium-hesap/v1/login
+  const path = new URL(req.url).pathname.replace(/^.*?(?=\/v1\/)/, "").replace(/\/+$/, "");
   if (!env.PEPPER || !env.ADMIN_KEY) throw new ApiError(503, "NOT_READY", "Hesap sunucusunun kurulumu tamamlanmamış.");
 
   const isAdmin = path.startsWith("/v1/admin/") && req.method === "POST";
@@ -415,7 +473,7 @@ async function handle(req, env, ctx) {
   if (!route) throw new ApiError(404, "NOT_FOUND", "Böyle bir adres yok.");
 
   // IP'nin kendisi saklanmaz, yalnızca deneme sayacı için karması kullanılır.
-  const ip = (await hmac(env.PEPPER, "ip|" + (req.headers.get("CF-Connecting-IP") || "yerel"))).slice(0, 22);
+  const ip = (await hmac(env.PEPPER, "ip|" + clientIp(req))).slice(0, 22);
   const c = { req, env, ctx, ip, body: {} };
   if (isAdmin) await requireAdmin(c);
   if (req.method === "POST") {
@@ -427,24 +485,13 @@ async function handle(req, env, ctx) {
   return route(c);
 }
 
-export default {
-  async fetch(req, env, ctx) {
-    if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
-    try {
-      return json(200, await handle(req, env, ctx));
-    } catch (e) {
-      if (e instanceof ApiError) return json(e.status, { ok: false, code: e.code, message: e.message, ...e.extra });
-      console.error(e && e.stack ? e.stack : e);
-      return json(500, { ok: false, code: "SERVER_ERROR", message: "Hesap sunucusunda beklenmeyen bir hata oldu. Biraz sonra tekrar dene." });
-    }
-  },
-
-  async scheduled(_event, env) {
-    const now = Date.now();
-    await env.DB.batch([
-      env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?1").bind(now),
-      env.DB.prepare("DELETE FROM email_codes WHERE expires_at <= ?1").bind(now),
-      env.DB.prepare("DELETE FROM limits WHERE reset_at <= ?1").bind(now)
-    ]);
+export async function serve(req, env, ctx) {
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+  try {
+    return json(200, await handle(req, env, ctx));
+  } catch (e) {
+    if (e instanceof ApiError) return json(e.status, { ok: false, code: e.code, message: e.message, ...e.extra });
+    console.error(e && e.stack ? e.stack : e);
+    return json(500, { ok: false, code: "SERVER_ERROR", message: "Hesap sunucusunda beklenmeyen bir hata oldu. Biraz sonra tekrar dene." });
   }
-};
+}

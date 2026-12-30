@@ -36,27 +36,46 @@ test("npm run kur: sıfırdan kurar, eski hesapları taşır, paneli bağlar; ik
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "odium-kur-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const panel = legacyRepo(path.join(dir, "repo"));
-  const stateFile = path.join(dir, "state.json");
-  const state = () => JSON.parse(fs.readFileSync(stateFile, "utf8"));
 
-  // Gerçek Cloudflare gibi: anahtarlar yazılana kadar "hazır değil", sonra gerçek Worker'a aktarır.
+  // Sahte Supabase: yönetim arayüzü ile yayınlanan fonksiyon aynı kapıda. Fonksiyon, anahtarlar ve
+  // tablolar kurulup kod yüklenene kadar cevap vermez; sonra gerçek sunucuya aktarır.
+  const fake = { projects: [], secrets: {}, calls: [], files: null, meta: null, schema: "" };
   let worker = null;
   const front = createServer(async (req, res) => {
     const chunks = []; for await (const c of req) chunks.push(c);
-    const secrets = state().secrets;
-    if (!worker && secrets.PEPPER && secrets.ADMIN_KEY) worker = await startServer({ PEPPER: secrets.PEPPER, ADMIN_KEY: secrets.ADMIN_KEY });
-    if (!worker) { res.writeHead(503); res.end(JSON.stringify({ ok: false, code: "NOT_READY", message: "hazır değil" })); return; }
-    const r = await fetch(worker.url + req.url, { method: req.method, headers: { authorization: req.headers.authorization || "" }, body: chunks.length ? Buffer.concat(chunks) : undefined });
-    res.writeHead(r.status); res.end(await r.text());
+    const raw = Buffer.concat(chunks);
+    const send = (status, body) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); };
+    const route = req.method + " " + req.url.split("?")[0];
+    if (req.url.startsWith("/fn/")) {
+      if (!fake.files) return send(404, { code: "NOT_FOUND", message: "Requested function was not found" });
+      if (!worker) worker = await startServer({ PEPPER: fake.secrets.PEPPER, ADMIN_KEY: fake.secrets.ADMIN_KEY });
+      const r = await fetch(worker.url + req.url.slice(3), { method: req.method, headers: { authorization: req.headers.authorization || "" }, body: raw.length ? raw : undefined });
+      res.writeHead(r.status); return res.end(await r.text());
+    }
+    if (req.headers.authorization !== "Bearer sbp_test") return send(401, { message: "Unauthorized" });
+    fake.calls.push(route);
+    const project = fake.projects[0];
+    if (route === "GET /v1/projects") return send(200, fake.projects);
+    if (route === "GET /v1/organizations") return send(200, [{ id: "o1", slug: "o1", name: "Stüdyo" }]);
+    if (route === "POST /v1/projects") {
+      const b = JSON.parse(raw); assert.ok(b.db_pass.length >= 24 && b.organization_slug === "o1");
+      fake.projects.push({ ref: "abc", name: b.name, status: "COMING_UP" }); return send(201, fake.projects[0]);
+    }
+    if (route === "GET /v1/projects/abc") { const now = { ...project }; project.status = "ACTIVE_HEALTHY"; return send(200, now); }
+    if (route === "POST /v1/projects/abc/database/query") { fake.schema = JSON.parse(raw).query; return send(201, []); }
+    if (route === "GET /v1/projects/abc/secrets") return send(200, Object.keys(fake.secrets).map((name) => ({ name, value: "karma" })));
+    if (route === "POST /v1/projects/abc/secrets") { for (const x of JSON.parse(raw)) fake.secrets[x.name] = x.value; return send(201, null); }
+    if (route === "POST /v1/projects/abc/functions/deploy") {
+      const form = await new Response(raw, { headers: { "Content-Type": req.headers["content-type"] } }).formData();
+      fake.meta = JSON.parse(form.get("metadata")); fake.files = form.getAll("file").map((f) => f.name); return send(201, {});
+    }
+    send(404, { message: route });
   });
   await new Promise((r) => front.listen(0, "127.0.0.1", r));
   t.after(async () => { front.close(); front.closeAllConnections(); if (worker) await worker.stop(); });
-  const url = "http://127.0.0.1:" + front.address().port;
-
-  fs.writeFileSync(stateFile, JSON.stringify({ calls: [], dbs: [], secrets: {}, loggedIn: false, url }));
-  const toml = path.join(dir, "wrangler.toml");
-  fs.copyFileSync(path.join(serverDir, "wrangler.toml"), toml);
-  const env = { ...process.env, FAKE_STATE: stateFile, ODIUM_WRANGLER: path.join(here, "sahte-wrangler.cjs"), ODIUM_PANEL_DIR: panel, ODIUM_SECRETS_FILE: path.join(dir, "gizli.json"), ODIUM_WRANGLER_TOML: toml, ODIUM_READY_TIMEOUT_MS: "15000" };
+  const base = "http://127.0.0.1:" + front.address().port;
+  const url = base + "/fn";
+  const env = { ...process.env, SUPABASE_ACCESS_TOKEN: "sbp_test", ODIUM_SUPABASE_API: base, ODIUM_FUNCTION_URL: url, ODIUM_PANEL_DIR: panel, ODIUM_SECRETS_FILE: path.join(dir, "gizli.json"), ODIUM_READY_TIMEOUT_MS: "15000", ODIUM_POLL_MS: "50" };
   const run = (script, ...args) => new Promise((resolve) => {
     const c = spawn(process.execPath, [path.join(serverDir, "scripts", script), ...args], { env, stdio: ["ignore", "pipe", "pipe"] });
     let out = ""; c.stdout.on("data", (d) => (out += d)); c.stderr.on("data", (d) => (out += d));
@@ -67,30 +86,40 @@ test("npm run kur: sıfırdan kurar, eski hesapları taşır, paneli bağlar; ik
   assert.equal(first.code, 0, first.out);
   assert.match(first.out, /2 aktarıldı/);
   assert.ok(!first.out.includes("ayse1234"), "şifre ekrana basılmaz");
-  assert.match(fs.readFileSync(toml, "utf8"), /database_id = "11111111-2222-3333-4444-555555555555"/);
+  assert.equal(fake.meta.verify_jwt, false);
+  for (const f of fake.files) for (const m of fs.readFileSync(path.join(serverDir, "src", f), "utf8").matchAll(/from "\.\/([^"]+)"/g)) assert.ok(fake.files.includes(m[1]), m[1] + " yüklenmeli");
+  assert.match(fake.schema, /create schema if not exists odium/);
   assert.match(fs.readFileSync(path.join(panel, "client/js/config.js"), "utf8"), new RegExp('authUrl: "' + url + '"'));
   const manifest = JSON.parse(fs.readFileSync(path.join(panel, "version.json"), "utf8"));
   assert.deepEqual(manifest, { version: "2.0", setupUrl: "https://x/y.exe", notes: "Türkçe", authUrl: url }, "sürüm değişmez, yalnızca adres eklenir");
-  assert.equal(state().calls.filter((c) => c === "login").length, 1);
 
   for (const [u, p] of [["ayşe şen", "ayse1234"], ["odium", "sifre1234"]]) {
     const setup = await openPanel(url).auth.login(u, p, true);
     assert.equal(setup.mustChange, true, u);
   }
-  const before = state().secrets;
+  const before = { ...fake.secrets };
   const second = await run("kur.mjs");
   assert.equal(second.code, 0, second.out);
   assert.match(second.out, /0 aktarıldı, 2 zaten vardı/);
-  assert.deepEqual(state().secrets, before, "anahtarlar korunur");
-  assert.equal(state().calls.filter((c) => c.startsWith("d1 create")).length, 1);
+  assert.deepEqual(fake.secrets, before, "anahtarlar korunur");
+  assert.equal(fake.calls.filter((c) => c === "POST /v1/projects").length, 1);
 
-  // Başka bilgisayardan (.gizli.json yok): yönetici anahtarı yenilenir, PEPPER'a dokunulmaz.
   const list = await run("yonet.mjs", "liste");
   assert.match(list.out, /ilk girişini bekliyor/);
   const kurtar = await run("yonet.mjs", "kurtar", "ayşe şen");
   const recovery = /kodu: (\S+)/.exec(kurtar.out)[1];
   await openPanel(url).auth.resetWithRecovery("Ayşe Şen", recovery, "yeni-sifre-1", true);
   assert.equal((await run("yonet.mjs", "kurtar", "yok böyle")).code, 1);
+  const olustur = await run("yonet.mjs", "olustur", "Ayşe Şen");
+  const temp = /şifre: (\S+)/.exec(olustur.out)[1];
+  assert.equal((await openPanel(url).auth.login("Ayşe Şen", temp, true)).mustChange, true);
+
+  // Başka bilgisayardan (.gizli.json yok): yönetici anahtarı yenilenir, PEPPER'a dokunulmaz.
+  fs.rmSync(env.ODIUM_SECRETS_FILE);
+  const third = spawn(process.execPath, [path.join(serverDir, "scripts", "kur.mjs")], { env: { ...env, ODIUM_READY_TIMEOUT_MS: "1500" }, stdio: "ignore" });
+  await new Promise((r) => third.on("close", r));
+  assert.equal(fake.secrets.PEPPER, before.PEPPER);
+  assert.notEqual(fake.secrets.ADMIN_KEY, before.ADMIN_KEY);
 });
 
 test("bu deponun gerçek git geçmişinden v2 hesapları okunabiliyor", async (t) => {

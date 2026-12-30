@@ -1,116 +1,62 @@
-# 3.0'ı yayınlama
+# Yayın ve hesap sunucusu
 
-Güncelleme kanalının sahibi (`forderdev/Odium-Audition-Extension`) için. Sırayı bozma: **sürüm numarası en son** değişir. Önce değişirse açık paneller henüz olmayan kurulumu indirmeye çalışır.
+3.0'ın hesap sunucusu kurulu ve panele bağlı. Bu dosya sonraki sürümler, yönetim ve gerekirse yeniden kurulum içindir.
 
-Gerekenler: Git, [Node.js](https://nodejs.org) 22.19 ya da üstü, ücretsiz bir [Cloudflare](https://dash.cloudflare.com/sign-up) hesabı (kart istemez).
+## Yeni sürüm yayınlama
 
-## 1. Kodu al
+Sırayı bozma: **sürüm numarası en son** değişir. Önce değişirse açık paneller henüz olmayan kurulumu indirmeye çalışır.
 
-Pull request'i `main`'e birleştir, sonra depoyu bilgisayarına al:
+1. Kodu `main`'e gönder. `AU-Dub-Panel/version.json` bu aşamada eski sürümü göstermeye devam eder.
+2. GitHub'da **Releases > Draft a new release**: tag `vX.Y`, dosya `AU-Dub-Panel/dist/OdiumAuditionPluginSetup.exe` (adı aynen kalsın), **Set as the latest release** işaretli.
+3. Kurulumu bir bilgisayarda dene.
+4. `installer/version.json` dosyasını `version.json` üzerine kopyala, commit'le ve gönder. Birkaç dakika içinde açık panellerde **Güncelle** çıkar.
 
-```bash
-git clone https://github.com/forderdev/Odium-Audition-Extension
-```
+## Kullanıcılar ne görür
 
-Depo zaten sende varsa içinde `git pull` yeter.
+- **2.0'da hesabı olan:** eski adı ve şifresiyle bir kez girer, kendi kullanıcı adını ve şifresini belirler. Eski şifreler herkese açık git geçmişinde okunabildiği için bu zorunludur ve **45 gün** geçerlidir. Süreyi kaçıran, aynı adla davet koduyla kayıt olur.
+- **Yeni kişi:** davet koduyla kayıt olur, adını ve şifresini kendi belirler.
+- **Şifresini unutan:** kayıtta verilen kurtarma koduyla kendisi sıfırlar.
+- **Adını da unutan:** e-posta açıksa ve hesabına adres eklediyse adresini yazar; kullanıcı adı ve sıfırlama kodu gelir. İstemenin sınırı yoktur. Bir kod 5 yanlış denemede geçersiz olur, yenisi istenir.
+- **Hiçbiri yoksa:** yönetici hesabı yeniden oluşturur (`olustur`); kişi geçici şifreyle girip kendi bilgilerini belirler.
 
-Dosyaları GitHub sitesinden sürükleyip yükleme: silinen eski hesap dosyaları depoda kalır. ZIP olarak da indirme: eski hesaplar git geçmişinden okunuyor.
+## Yönetim
 
-## 2. Hesap sunucusunu kur
-
-```bash
-cd Odium-Audition-Extension/AU-Dub-Panel/server
-```
-
-```bash
-npm install
-```
+Gerekenler: Git, [Node.js](https://nodejs.org) 22.19 ya da üstü. Depoyu `git clone` ile al (ZIP olarak indirme) ve `AU-Dub-Panel/server` klasöründe bir kez:
 
 ```bash
 npm run kur
 ```
 
-Tarayıcı açılınca Cloudflare'e giriş yapıp izin ver. Gerisini komut yapar: veritabanını açar, sunucuyu yayınlar, 2.0'daki hesapları taşır, adresi panele yazar. Sonunda bir **davet kodu** gösterir; yeni kayıt olacaklara bunu verirsin.
-
-Yarıda kalırsa aynı komutu yeniden çalıştır; hesaplar silinmez.
-
-`server/.gizli.json` dosyasını güvenli bir yere yedekle. Yönetici anahtarı oradadır, git'e girmez, kimseyle paylaşılmaz.
-
-## 3. Sunucu adresini depoya gönder
-
-`AU-Dub-Panel` klasöründe:
-
-```bash
-cd ..
-```
-
-```bash
-git add version.json installer/version.json client/js/config.js server/wrangler.toml
-```
-
-```bash
-git commit -m "Hesap sunucusu bağlandı"
-```
-
-```bash
-git push
-```
-
-`version.json` bu aşamada hâlâ `2.0` der; doğrusu bu.
-
-## 4. Sürümü yayınla
-
-GitHub'da **Releases > Draft a new release**:
-
-- Tag: `v3.0`
-- Dosya: `AU-Dub-Panel/dist/OdiumAuditionPluginSetup.exe` (adı aynen kalsın)
-- **Set as the latest release** işaretli olsun
-
-Depodaki kurulum dosyası 3.0 olarak hazır; yeniden derlemen gerekmez, sunucu adresini `version.json`'dan okur.
-
-Bu noktada kurulumu bir bilgisayarda çalıştırıp giriş yapmayı dene. Sorun varsa kimse etkilenmeden düzeltirsin.
-
-## 5. Güncellemeyi duyur
-
-`AU-Dub-Panel` klasöründe (üzerine yazmayı sorarsa onayla):
-
-```bash
-copy installer\version.json version.json
-```
-
-```bash
-git commit -am "3.0 yayında"
-```
-
-```bash
-git push
-```
-
-Birkaç dakika içinde açık panellerde **Güncelle** çıkar.
-
-## Kullanıcılar ne görecek
-
-- **2.0'da hesabı olan:** eski adı ve şifresiyle bir kez girer, kendi yeni şifresini belirler. Eski şifreler herkese açık git geçmişinde okunabildiği için bu zorunludur ve **45 gün** geçerlidir. Süreyi kaçıran, aynı adla davet koduyla kayıt olur.
-- **Yeni kişi:** davet koduyla kayıt olur.
-- **Şifresini unutan:** kayıtta verilen kurtarma koduyla kendisi sıfırlar.
-
-## Yönetim
-
-`AU-Dub-Panel/server` klasöründe:
+Projenin sahibi olan Supabase hesabından bir [erişim anahtarı](https://supabase.com/dashboard/account/tokens) ister. Var olan hesaplara dokunmaz; bu bilgisayar için yeni bir yönetici anahtarı üretip `server/.gizli.json` dosyasına yazar (git'e girmez, kimseyle paylaşılmaz). Yönetici anahtarı tektir: başka bir bilgisayarda kurunca önceki geçersiz olur.
 
 | Komut | Ne yapar |
 |---|---|
 | `npm run yonet -- liste` | Bütün hesaplar |
+| `npm run yonet -- olustur "Ad"` | Hesabı geçici şifreyle yeniden oluşturur, yoksa açar |
+| `npm run yonet -- kurtar "Ad"` | Yeni kurtarma kodu verir |
 | `npm run yonet -- davet` | Davet kodunu gösterir |
 | `npm run yonet -- davet-yenile` | Yeni davet kodu; eskisi geçersiz olur |
 | `npm run yonet -- kayit acik` | Kod sormadan herkes kayıt olabilir (`davetli`, `kapali`) |
-| `npm run yonet -- kurtar "Ad"` | Kurtarma kodunu da kaybedene yenisini verir |
 | `npm run yonet -- kapat "Ad"` | Hesabı kapatır (`ac` geri açar, `sil` siler) |
 
-### Şifre sıfırlama kodunu e-postayla da göndermek (isteğe bağlı)
+## E-postayla kurtarmayı açmak
 
-```bash
-npm run eposta
-```
+Ücretsiz bir servis gerekir. [Brevo](https://www.brevo.com) alan adı istemez: **Senders** bölümünde bir gönderen adres doğrula, **SMTP & API > API Keys**'ten anahtar oluştur.
 
-Ücretsiz bir Brevo ya da Resend anahtarı ister; nereden alınacağını komut yazar. Açılınca panelde "E-postayla" seçeneği kendiliğinden görünür. Açmasan da kurtarma koduyla sıfırlama çalışır.
+Sonra ya `npm run eposta` çalıştır ya da Supabase'de **Edge Functions > Secrets** bölümüne şu ikisini ekle:
+
+| Ad | Değer |
+|---|---|
+| `BREVO_API_KEY` | `xkeysib-` ile başlayan anahtar (Resend için `RESEND_API_KEY`, `re_` ile başlar) |
+| `MAIL_FROM` | Doğruladığın gönderen adres |
+
+Panelde "E-postayla" seçeneği kendiliğinden görünür.
+
+## Bilinmesi gerekenler
+
+- Supabase'in ücretsiz planında yaklaşık bir hafta hiç kullanılmayan proje duraklatılır. O sırada yeni giriş yapılamaz (açık oturumlar 30 gün çalışır). Supabase'de projeyi açıp **Restore** de.
+- Supabase'deki `PEPPER` değerini silme ya da değiştirme: bütün şifreler geçersiz olur.
+
+## Sıfırdan başka bir projeye kurmak
+
+`ODIUM_SUPABASE_PROJECT` ortam değişkenine o Supabase hesabındaki boş bir projenin adını yazıp `npm run kur` çalıştır. Komut yeni adresi `version.json`, `installer/version.json` ve `client/js/config.js` dosyalarına yazar; bunları commit'le. Hesaplar eski projeden taşınmaz.

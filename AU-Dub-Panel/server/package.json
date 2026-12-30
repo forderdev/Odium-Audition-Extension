@@ -3,7 +3,7 @@
   "version": "3.0.0",
   "private": true,
   "type": "module",
-  "description": "Odium Audition Plugin hesap sunucusu (Cloudflare Worker + D1)",
+  "description": "Odium Audition Plugin hesap sunucusu (Supabase Edge Function + Postgres)",
   "engines": {
     "node": ">=22.19"
   },
@@ -14,6 +14,8 @@
     "test": "node --test test/*.test.mjs"
   },
   "devDependencies": {
-    "wrangler": "4.177.0"
+    "@electric-sql/pglite": "0.6.4",
+    "@electric-sql/pglite-socket": "0.3.5",
+    "postgres": "3.4.12"
   }
 }

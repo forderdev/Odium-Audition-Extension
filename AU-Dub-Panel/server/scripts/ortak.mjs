@@ -1,17 +1,16 @@
 // Kurulum ve yönetim betiklerinin ortak parçaları.
-import { spawnSync } from "node:child_process";
 import { pbkdf2Sync } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
+import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { usernameKey } from "../src/names.js";
 
 export const SERVER_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const PANEL_DIR = process.env.ODIUM_PANEL_DIR || path.resolve(SERVER_DIR, "..");
 export const SECRETS_FILE = process.env.ODIUM_SECRETS_FILE || path.join(SERVER_DIR, ".gizli.json");
-export const WRANGLER_TOML = process.env.ODIUM_WRANGLER_TOML || path.join(SERVER_DIR, "wrangler.toml");
-export const DB_NAME = "odium-hesap";
+export const PROJECT_NAME = "odium-hesap";
+export const FUNCTION_NAME = "odium-hesap";
 
 export function readJson(file, fallback) {
   if (!existsSync(file)) return fallback;
@@ -27,23 +26,39 @@ export function die(message) {
   process.exit(1);
 }
 
-// wrangler'ı doğrudan node ile çalıştırır (Windows'ta npx.cmd sorunları olmasın).
-// input verilirse stdin'den yollanır; capture true ise çıktı döner, değilse ekrana akar.
-export function wrangler(args, { input, capture, allowFail, env } = {}) {
-  const bin = process.env.ODIUM_WRANGLER || createRequire(import.meta.url).resolve("wrangler/bin/wrangler.js");
-  const r = spawnSync(process.execPath, [bin, ...args], {
-    cwd: SERVER_DIR,
-    input,
-    encoding: "utf8",
-    env: { ...process.env, ...env },
-    stdio: [input === undefined ? "inherit" : "pipe", capture ? "pipe" : "inherit", capture ? "pipe" : "inherit"]
-  });
-  if (r.error) throw r.error;
-  if (r.status !== 0 && !allowFail) {
-    if (capture) console.error((r.stdout || "") + (r.stderr || ""));
-    die("Cloudflare komutu başarısız oldu: wrangler " + args.join(" "));
+export async function ask(question) {
+  if (!process.stdin.isTTY) return "";
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try { return (await rl.question(question)).trim(); } finally { rl.close(); }
+}
+
+// Supabase yönetim arayüzü. Erişim anahtarı diske yazılmaz.
+const API = process.env.ODIUM_SUPABASE_API || "https://api.supabase.com";
+let token = process.env.SUPABASE_ACCESS_TOKEN || "";
+
+export async function requireToken() {
+  if (!token) {
+    console.log("Supabase erişim anahtarı gerekiyor: https://supabase.com/dashboard/account/tokens > Generate new token");
+    token = await ask("Anahtar (sbp_ ile başlar): ");
   }
-  return { status: r.status, out: String(r.stdout || ""), err: String(r.stderr || "") };
+  if (!token) die("Anahtar verilmedi. SUPABASE_ACCESS_TOKEN ortam değişkeniyle de verebilirsin.");
+}
+
+export async function supabase(method, route, body, { allowFail } = {}) {
+  const form = body instanceof FormData;
+  const res = await fetch(API + route, {
+    method,
+    headers: { Authorization: "Bearer " + token, ...(body && !form ? { "Content-Type": "application/json" } : {}) },
+    body: form ? body : body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(120000)
+  });
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { /* düz metin yanıt */ }
+  if (res.ok) return data;
+  if (allowFail) return undefined;
+  if (res.status === 401) die("Supabase erişim anahtarı geçersiz. Yenisini al: https://supabase.com/dashboard/account/tokens");
+  throw new Error("Supabase " + method + " " + route + " başarısız (HTTP " + res.status + "): " + ((data && data.message) || text).slice(0, 500));
 }
 
 // Panelin (client/js/auth.js) türettiği anahtarın aynısı.

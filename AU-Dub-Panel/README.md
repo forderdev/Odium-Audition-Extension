@@ -82,7 +82,7 @@ client/js/auditionBridge.js  Promise tabanlı host çağrıları
 client/js/auth.js        Hesap istemcisi (oturum, şifre türetme, çevrimdışı süre)
 client/js/gate.js        Giriş, kayıt ve şifre sıfırlama ekranları
 client/js/config.js      Hesap sunucusunun adresi ve güncelleme kanalı
-server/                  Hesap sunucusu (Cloudflare Worker + D1), kurulum ve yönetim komutları
+server/                  Hesap sunucusu (Supabase Edge Function + Postgres), kurulum ve yönetim komutları
 installer/               Inno Setup betiği + ikon
 tests/                   node --test birim testleri
 ```
