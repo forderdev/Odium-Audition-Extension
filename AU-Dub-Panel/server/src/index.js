@@ -186,20 +186,36 @@ async function register({ env, body, ip }) {
   await hit(env, "register:" + ip, 20, HOUR);
   const mode = await setting(env, "registration", "davetli");
   if (mode === "kapali") throw new ApiError(403, "REGISTRATION_CLOSED", "Yeni kayıt şu an kapalı. Stüdyo yöneticisine yaz.");
+  const inviteKey = mode === "acik" ? "" : normalizeCode(body.inviteCode);
   if (mode !== "acik") {
-    const invite = await setting(env, "invite_code", "");
-    if (!invite || !sameHash(await sha256(normalizeCode(body.inviteCode)), await sha256(normalizeCode(invite)))) {
-      throw new ApiError(403, "BAD_INVITE", "Davet kodu yanlış. Kodu stüdyo yöneticisinden iste.");
-    }
+    const invite = await env.DB.one("SELECT used_at FROM odium.invites WHERE code_key = $1", [inviteKey]);
+    if (!invite) throw new ApiError(403, "BAD_INVITE", "Davet kodu yanlış. Kodu stüdyo yöneticisinden iste.");
+    if (invite.used_at) throw inviteUsed();
   }
   const username = cleanName(body.username);
   const key = requireKey(body.key, "key");
   const email = cleanEmail(body.email);
 
   let user = await findUser(env, username);
+  if (user && (user.disabled || !user.claimable)) throw nameTaken();
+
+  // Kod önce harcanır: aynı anda iki kişi aynı kodla giremesin. Kayıt tamamlanmazsa geri verilir.
+  if (inviteKey && !(await env.DB.run("UPDATE odium.invites SET used_at = $2, used_by = $3 WHERE code_key = $1 AND used_at IS NULL", [inviteKey, Date.now(), username]))) throw inviteUsed();
+  try {
+    return await createAccount(env, user, username, key, email, body.remember);
+  } catch (e) {
+    if (inviteKey) await env.DB.run("UPDATE odium.invites SET used_at = NULL, used_by = NULL WHERE code_key = $1", [inviteKey]);
+    throw e;
+  }
+}
+
+function inviteUsed() {
+  return new ApiError(403, "BAD_INVITE", "Bu davet kodu kullanılmış. Her kod tek kişiliktir, yöneticiden yenisini iste.");
+}
+
+async function createAccount(env, user, username, key, email, remember) {
   if (user) {
     // Davet koduyla yalnızca hiç kullanılmamış (v2'den aktarılmış) hesap alınabilir.
-    if (user.disabled || !user.claimable) throw nameTaken();
     user.username = username;
     user.email = email;
   } else {
@@ -217,7 +233,7 @@ async function register({ env, body, ip }) {
       throw e;
     }
   }
-  return replaceCredentials(env, user, key, body.remember);
+  return replaceCredentials(env, user, key, remember);
 }
 
 async function login({ env, ctx, body, ip }) {
@@ -362,7 +378,7 @@ async function openWithEmailCode({ env, body, ip }) {
 /* ------------------------------ yönetim ------------------------------ */
 
 // Panelden, yönetici hesabının kendi oturumuyla yapılabilenler. Gerisi yalnızca kurulum anahtarıyla.
-const PANEL_ACTIONS = ["users", "invite", "create", "disable", "remove", "role"];
+const PANEL_ACTIONS = ["users", "invite", "invites", "invite-create", "invite-delete", "create", "disable", "remove", "role"];
 
 // İstek kurulum anahtarıyla geldiyse null, panelden geldiyse yöneticinin kendisi döner.
 async function requireAdmin({ req, env, ip }, action) {
@@ -389,12 +405,38 @@ async function adminTarget({ env, body, actor }) {
   return user;
 }
 
+async function newInvite(env, note, given) {
+  const code = given || "ODIUM-" + readableCode(2, 4);
+  if (!(await env.DB.run("INSERT INTO odium.invites (code_key, code, note, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT (code_key) DO NOTHING", [normalizeCode(code), code, note, Date.now()]))) {
+    throw new ApiError(409, "INVITE_EXISTS", "Bu kod daha önce oluşturulmuş. Başka bir kod yaz.");
+  }
+  return code;
+}
+
 const admin = {
   async users({ env }) {
     const users = await env.DB.all(
       "SELECT username, email IS NOT NULL AS has_email, must_change, is_admin, disabled, created_at, last_login_at FROM odium.users ORDER BY username_key", []);
     return { ok: true, users };
   },
+  // Bütün kodlar; önce kullanılmayanlar.
+  async invites({ env }) {
+    return { ok: true, invites: await env.DB.all("SELECT code, note, created_at, used_at, used_by FROM odium.invites ORDER BY used_at DESC NULLS FIRST, created_at DESC, code LIMIT 500", []) };
+  },
+  // Her not (kişi adı) için ayrı kod üretir.
+  async "invite-create"({ env, body }) {
+    const notes = (Array.isArray(body.notes) ? body.notes : [""]).map((n) => String(n == null ? "" : n).normalize("NFKC").trim().replace(/\s+/g, " ").slice(0, 60));
+    if (!notes.length || notes.length > 100) throw new ApiError(400, "BAD_REQUEST", "Bir seferde 1 ile 100 arasında kod oluşturabilirsin.");
+    const invites = [];
+    for (const note of notes) invites.push({ code: await newInvite(env, note), note });
+    return { ok: true, invites };
+  },
+  // Kullanılmamış kodu iptal eder.
+  async "invite-delete"({ env, body }) {
+    if (!(await env.DB.run("DELETE FROM odium.invites WHERE code_key = $1 AND used_at IS NULL", [normalizeCode(body.code)]))) throw new ApiError(404, "NO_INVITE", "Kod bulunamadı ya da kullanılmış.");
+    return { ok: true };
+  },
+  // Kayıt modu ve sıradaki sahipsiz kod (yoksa üretilir). 3.0 panelindeki "Davet kodu" satırı bunu gösterir.
   async invite({ env, body }) {
     if (body.mode) {
       if (!["davetli", "acik", "kapali"].includes(body.mode)) throw new ApiError(400, "BAD_REQUEST", "Kayıt modu davetli, acik ya da kapali olabilir.");
@@ -403,9 +445,10 @@ const admin = {
     if (body.code) {
       const code = String(body.code).normalize("NFKC").trim().toUpperCase();
       if (!/^[A-Z0-9][A-Z0-9 -]{4,38}[A-Z0-9]$/.test(code) || normalizeCode(code).length < 6) throw new ApiError(400, "BAD_CODE_FORMAT", "Davet kodu en az 6 karakter olmalı; İngilizce harf, rakam ve tire kullanabilirsin.");
-      await setSetting(env, "invite_code", code);
-    } else if (body.rotate || !(await setting(env, "invite_code", ""))) await setSetting(env, "invite_code", "ODIUM-" + readableCode(2, 4));
-    return { ok: true, inviteCode: await setting(env, "invite_code", ""), registration: await setting(env, "registration", "davetli") };
+      await newInvite(env, "", code);
+    }
+    const next = await env.DB.one("SELECT code FROM odium.invites WHERE used_at IS NULL AND note = '' ORDER BY created_at DESC, code LIMIT 1", []);
+    return { ok: true, inviteCode: next ? next.code : await newInvite(env, ""), registration: await setting(env, "registration", "davetli") };
   },
   async recovery(c) {
     const user = await adminTarget(c);

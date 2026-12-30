@@ -98,12 +98,12 @@
       steps: ["Hata raporunu kopyala.", "Ekip kanalına yapıştırıp ne yaparken olduğunu bir cümleyle yaz.", "Rapor dosya adları ve klasör yolları içerir; şifren içinde olmaz."] },
 
     /* ---- Hesap ---- */
-    { id: "ilk-giris", title: "Eski kullanıcı adım ve şifrem vardı, ne yapacağım?", codes: ["LEGACY_EXPIRED"], on: ["gate"], words: "eski hesap 2.0 geçiş",
-      steps: ["Eski kullanıcı adın ve şifrenle bir kez giriş yap.", "Panel senden kendi kullanıcı adını ve şifreni belirlemeni ister. Bundan sonra yalnızca onlar çalışır.", "Eski şifreni hatırlamıyorsan ya da süre dolduysa aynı kullanıcı adıyla, davet koduyla yeniden kayıt ol."] },
+    { id: "ilk-giris", title: "2.0'daki kullanıcı adım ve şifrem çalışmıyor", codes: ["LEGACY_EXPIRED"], on: ["gate"], words: "eski hesap 2.0 geçiş",
+      steps: ["2.0 hesapları kapandı; herkes hesabını yeniden oluşturuyor.", "Stüdyo yöneticisinden sana özel bir davet kodu iste.", "Giriş ekranında 'Kayıt ol'a bas, kodu yaz, kullanıcı adını ve şifreni belirle."] },
     { id: "sifremi-unuttum", title: "Kullanıcı adımı ya da şifremi unuttum", codes: ["BAD_LOGIN", "BAD_RECOVERY", "BAD_CODE", "BAD_PASSWORD"], on: ["gate"], words: "şifre parola kullanıcı adı sıfırla kurtarma kodu yönetici",
       steps: ["Giriş ekranında 'Giriş bilgimi unuttum'a bas.", "Kullanıcı adını ve kayıtta verilen kurtarma kodunu yaz, yeni şifreni belirle.", "Kodun ya da kullanıcı adın yoksa stüdyo yöneticisine yaz: sana geçici bir şifre verir, girince kendi bilgilerini belirlersin."] },
     { id: "davet", title: "Davet kodu nedir, nereden bulurum?", codes: ["BAD_INVITE", "REGISTRATION_CLOSED"], on: ["gate"], words: "davet kodu kayıt ol",
-      steps: ["Davet kodu, panele yalnızca ekibin kayıt olması içindir. ODIUM- ile başlar.", "Stüdyo yöneticisinden iste.", "Büyük küçük harf ve tire fark etmez. Kod yalnızca kayıtta sorulur."] },
+      steps: ["Davet kodu, panele yalnızca ekibin kayıt olması içindir. ODIUM- ile başlar.", "Stüdyo yöneticisinden iste.", "Her kod tek kişiliktir ve yalnızca kayıtta sorulur. Büyük küçük harf ve tire fark etmez."] },
     { id: "hesap-sunucu", title: "Hesap sunucusuna ulaşılamıyor", codes: ["OFFLINE", "NO_SERVER", "NOT_READY", "SERVER_ERROR", "MAIL_OFF"], words: "internet bağlantı sunucu",
       steps: ["İnternet bağlantını kontrol et ve yeniden dene.", "VPN ya da kurumsal güvenlik duvarı kullanıyorsan kapatıp dene.", "Daha önce giriş yaptıysan internetsiz 30 gün çalışabilirsin."] },
     { id: "hesap-kilit", title: "Çok fazla deneme yaptın diyor", codes: ["TOO_MANY", "ACCOUNT_DISABLED"], words: "kilitlendi kapatılmış",

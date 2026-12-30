@@ -6,8 +6,9 @@ const HELP = `
 Kullanım: npm run yonet -- <komut> [değer]
 
   liste                    Bütün hesaplar
-  davet                    Davet kodunu göster
-  davet-yenile [kod]       Yeni davet kodu üret (eskisi çalışmaz olur)
+  davet ["Ad"]             Tek kişilik davet kodu üret (virgülle ayırıp birkaç ad yazabilirsin)
+  davetler                 Bütün davet kodları ve kullananlar
+  davet-iptal <kod>        Kullanılmamış kodu iptal et
   kayit davetli            Kayıt için davet kodu iste (varsayılan)
   kayit acik               Herkes kayıt olabilsin
   kayit kapali             Yeni kayıt alma
@@ -42,8 +43,9 @@ try {
       })));
       break;
     }
-    case "davet": console.log("Davet kodu: " + (await call("invite")).inviteCode); break;
-    case "davet-yenile": console.log("Yeni davet kodu: " + (await call("invite", value ? { code: value } : { rotate: true })).inviteCode); break;
+    case "davet": for (const i of (await call("invite-create", { notes: value.split(",") })).invites) console.log(i.code + (i.note ? "  " + i.note : "")); break;
+    case "davetler": console.table((await call("invites")).invites.map((i) => ({ Kod: i.code, Kimin: i.note, Durum: i.used_at ? "kullandı: " + i.used_by : "bekliyor", Tarih: date(i.used_at || i.created_at) }))); break;
+    case "davet-iptal": await call("invite-delete", { code: value }); console.log("İptal edildi: " + value); break;
     case "kayit": console.log("Kayıt modu: " + (await call("invite", { mode: value })).registration); break;
     case "olustur": {
       const password = readableCode(2, 5).toLowerCase();

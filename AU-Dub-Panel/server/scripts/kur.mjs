@@ -126,7 +126,7 @@ console.log(`
  HAZIR
  Sunucu     : ${url}
  Davet kodu : ${invite.inviteCode}
- (Yeni kayıt olacak kişiye bu kodu ver.)
+ (Tek kişiliktir. Yeni kişiler için: npm run yonet -- davet "Ad")
 =====================================================
 E-postayla kurtarmayı açmak için: npm run eposta
 Yayın adımları: AU-Dub-Panel/YAYINLAMA.md

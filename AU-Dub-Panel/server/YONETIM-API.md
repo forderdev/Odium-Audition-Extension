@@ -24,8 +24,9 @@ if (!OdiumAuth.user().isAdmin) { /* yönetici değil */ }
 await OdiumAuth.admin("users");                      // { users: [{ username, must_change, is_admin, disabled, created_at, last_login_at }] }
 await OdiumAuth.adminSetPassword(ad, gecici);        // şifresini değiştirir; ilk girişte kişi kendi bilgilerini belirler
 await OdiumAuth.adminSetPassword(ad, gecici, true);  // yalnızca yeni hesap açar
-await OdiumAuth.admin("invite");                     // { inviteCode, registration }
-await OdiumAuth.admin("invite", { code: "ODIUM-2027" });   // kodu değiştirir; { rotate: true } rastgele üretir
+await OdiumAuth.admin("invites");                    // { invites: [{ code, note, created_at, used_at, used_by }] }
+await OdiumAuth.admin("invite-create", { notes: ["Ali", "Veli"] });   // her biri için ayrı, tek kullanımlık kod
+await OdiumAuth.admin("invite-delete", { code });    // kullanılmamış kodu iptal eder
 await OdiumAuth.admin("role", { username: ad, admin: true });
 await OdiumAuth.admin("disable", { username: ad, disabled: true });
 await OdiumAuth.admin("remove", { username: ad });   // kalıcı

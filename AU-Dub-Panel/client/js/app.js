@@ -1415,23 +1415,20 @@
     return out;
   }
 
-  function openInvite(current, done) {
-    var view = accountForm("Davet kodu", "Yeni kayıt olacak kişi bu kodu yazar. Kodu değiştirince eskisi geçersiz olur; var olan hesaplar etkilenmez.", {
-      fields: [{ name: "code", label: "Yeni kod", value: "ODIUM-" + newTempPassword().slice(0, 5).toUpperCase(), hint: "Hazır geleni kullan ya da kendin yaz.", check: function (v) {
-        return /^[A-Za-z0-9][A-Za-z0-9 -]{4,38}[A-Za-z0-9]$/.test(v.trim()) && v.replace(/[^A-Za-z0-9]/g, "").length >= 6 ? "" : "En az 6 karakter; İngilizce harf, rakam ve tire.";
-      } }],
-      button: "Kodu değiştir", busy: "Kaydediliyor",
+  function openInvite() {
+    var view = accountForm("Davet kodu oluştur", "Her kod tek kişiliktir: kayıt olunca bir daha geçmez. Kodları ve kullananları launcher yönetim panelinde görürsün.", {
+      fields: [{ name: "note", label: "Kimin için", optional: true, hint: "Yalnızca yöneticiler görür." }],
+      button: "Kod oluştur", busy: "Oluşturuluyor",
       submit: function (v) {
-        return Auth.admin("invite", { code: v.code }).then(function (r) {
-          done();
+        return Auth.admin("invite-create", { notes: [v.note] }).then(function (r) {
+          var invite = r.invites[0];
           UI.clear(view.body);
-          view.body.appendChild(el("p", { class: "sheet-note", text: "Yeni davet kodu hazır. Eskisi artık geçmez." }));
-          view.body.appendChild(Gate.recoveryCard(r.inviteCode));
+          view.body.appendChild(el("p", { class: "sheet-note", text: (invite.note ? invite.note + " için hazır." : "Kod hazır.") + " Bir kişi kullanabilir." }));
+          view.body.appendChild(Gate.recoveryCard(invite.code));
           view.body.appendChild(el("button", { class: "btn btn-primary block", type: "button", text: "Tamam", onclick: view.sheet.close }));
         });
       }
     });
-    view.body.insertBefore(Gate.recoveryCard(current), view.body.children[1]);
   }
 
   // user yoksa yeni hesap açar.
@@ -1494,14 +1491,14 @@
     var sheet = UI.sheet({ title: "Kullanıcılar", full: true, body: [body] });
     function load() {
       if (!body.firstChild) body.appendChild(el("p", { class: "sheet-note", text: "Yükleniyor…" }));
-      Promise.all([Auth.admin("users"), Auth.admin("invite")]).then(function (r) {
+      Auth.admin("users").then(function (r) {
         UI.clear(body);
         body.appendChild(el("ul", { class: "menu" }, [
           menuItem("Kullanıcı ekle", "", function () { openSetPassword(null, load); }),
-          menuItem("Davet kodu", r[1].inviteCode, function () { openInvite(r[1].inviteCode, load); })
+          menuItem("Davet kodu oluştur", "", openInvite)
         ]));
-        body.appendChild(el("p", { class: "sheet-note users-count", text: r[0].users.length + " kullanıcı" }));
-        body.appendChild(el("ul", { class: "menu" }, r[0].users.map(function (u) {
+        body.appendChild(el("p", { class: "sheet-note users-count", text: r.users.length + " kullanıcı" }));
+        body.appendChild(el("ul", { class: "menu" }, r.users.map(function (u) {
           var own = Auth.usernameKey(u.username) === me;
           return menuItem(u.username, own ? "sen" : userState(u), function () { if (own) sheet.close(); else openUser(u, load); });
         })));

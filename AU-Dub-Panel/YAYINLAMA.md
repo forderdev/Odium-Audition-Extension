@@ -13,14 +13,14 @@ Sırayı bozma: **sürüm numarası en son** değişir. Önce değişirse açık
 
 ## Kullanıcılar ne görür
 
-- **2.0'da hesabı olan:** eski adı ve şifresiyle bir kez girer, kendi kullanıcı adını ve şifresini belirler. Eski şifreler herkese açık git geçmişinde okunabildiği için bu zorunludur ve **45 gün** geçerlidir. Süreyi kaçıran, aynı adla davet koduyla kayıt olur.
-- **Yeni kişi:** davet koduyla kayıt olur, adını ve şifresini kendi belirler.
+- **2.0'da hesabı olan:** 2.0 hesapları silindi; yeni kişi gibi kayıt olur, eski adını alabilir.
+- **Yeni kişi:** kendine verilen tek kullanımlık davet koduyla kayıt olur, adını ve şifresini kendi belirler.
 - **Şifresini unutan:** kayıtta verilen kurtarma koduyla kendisi sıfırlar.
 - **Adını da, kodunu da unutan:** yöneticiye yazar. Yönetici panelden geçici şifre verir; kişi girince kendi adını ve şifresini yeniden belirler.
 
 ## Yönetim
 
-Yönetici hesapla girince panelde sağ üstteki ada basıp **Kullanıcılar**'ı aç: şifre değiştirme, kullanıcı ekleme, davet kodunu değiştirme, hesabı kapatma ya da silme, başkasını yönetici yapma oradadır.
+Yönetici hesapla girince panelde sağ üstteki ada basıp **Kullanıcılar**'ı aç: şifre değiştirme, kullanıcı ekleme, davet kodu oluşturma, hesabı kapatma ya da silme, başkasını yönetici yapma oradadır.
 
 Aynı ekranı başka bir siteye (ör. launcher yönetim paneli) eklemek için: [server/YONETIM-API.md](server/YONETIM-API.md).
 
@@ -39,8 +39,9 @@ Projenin sahibi olan Supabase hesabından bir [erişim anahtarı](https://supaba
 | `npm run yonet -- liste` | Bütün hesaplar |
 | `npm run yonet -- olustur "Ad"` | Hesabı geçici şifreyle yeniden oluşturur, yoksa açar |
 | `npm run yonet -- kurtar "Ad"` | Yeni kurtarma kodu verir |
-| `npm run yonet -- davet` | Davet kodunu gösterir |
-| `npm run yonet -- davet-yenile` | Yeni davet kodu (ardına kendi kodunu yazabilirsin); eskisi geçersiz olur |
+| `npm run yonet -- davet "Ali, Veli"` | Her ad için ayrı, tek kullanımlık davet kodu üretir |
+| `npm run yonet -- davetler` | Kodlar ve kullananlar |
+| `npm run yonet -- davet-iptal KOD` | Kullanılmamış kodu iptal eder |
 | `npm run yonet -- yonetici "Ad"` | Panelde Kullanıcılar ekranını açar (`yonetici-al` geri alır) |
 | `npm run yonet -- kayit acik` | Kod sormadan herkes kayıt olabilir (`davetli`, `kapali`) |
 | `npm run yonet -- kapat "Ad"` | Hesabı kapatır (`ac` geri açar, `sil` siler) |

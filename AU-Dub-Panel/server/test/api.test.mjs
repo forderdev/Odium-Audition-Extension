@@ -4,15 +4,15 @@ import { usernameKey } from "../src/names.js";
 import { deriveKey } from "../scripts/ortak.mjs";
 import { ADMIN_KEY, admin, openPanel, startServer } from "./yardimci.mjs";
 
-let s, invite;
+let s;
 before(async () => {
   s = await startServer({ MAIL_FROM: "test@example.com", BREVO_API_KEY: "xkeysib-test" });
-  invite = (await admin(s.url, "invite")).inviteCode;
 });
 after(() => s.stop());
 const clearLimits = () => s.db.run("DELETE FROM odium.limits", []);
 const code = (c) => (e) => { assert.equal(e.code, c, e.message); return true; };
-const join = (auth, username, password, more) => auth.register({ username, password, inviteCode: invite, email: "", remember: true, ...more });
+const newCode = async (note = "") => (await admin(s.url, "invite-create", { notes: [note] })).invites[0].code;
+const join = async (auth, username, password, more) => auth.register({ username, password, inviteCode: (more && more.inviteCode) || await newCode(), email: "", remember: true, ...more });
 
 test("panel ve sunucu kullanıcı adını aynı sadeleştirir, aynı şifre anahtarını türetir", async () => {
   const { auth } = openPanel(s.url);
@@ -26,7 +26,7 @@ test("panel ve sunucu kullanıcı adını aynı sadeleştirir, aynı şifre anah
 test("kayıt davet kodu ister; kod küçük harf ve boşlukla da yazılabilir", async () => {
   const { auth } = openPanel(s.url);
   await assert.rejects(join(auth, "Deniz", "gizli-sifre", { inviteCode: "ODIUM-0000-0000" }), code("BAD_INVITE"));
-  const r = await join(auth, "Deniz", "gizli-sifre", { inviteCode: " " + invite.toLowerCase().replace(/-/g, " ") });
+  const r = await join(auth, "Deniz", "gizli-sifre", { inviteCode: " " + (await newCode()).toLowerCase().replace(/-/g, " ") });
   assert.match(r.recoveryCode, /^([0-9A-Z]{4}-){3}[0-9A-Z]{4}$/);
   assert.equal(auth.isOpen(), true);
   await assert.rejects(join(openPanel(s.url).auth, "DENİZ", "baska-sifre"), code("USERNAME_TAKEN"));
@@ -142,7 +142,7 @@ test("panelden yönetim: yalnızca yönetici hesabı; şifre değiştirir, hesap
   const boss = openPanel(s.url), other = openPanel(s.url);
   await join(boss.auth, "Yönetici", "ilk-sifre-1");
   await join(other.auth, "Sıradan", "ilk-sifre-1");
-  for (const a of ["users", "invite", "create", "disable", "remove", "role"]) await assert.rejects(other.auth.admin(a, { username: "Yönetici", key: "A".repeat(43) }), code("NOT_ADMIN"));
+  for (const a of ["users", "invite", "invites", "invite-create", "invite-delete", "create", "disable", "remove", "role"]) await assert.rejects(other.auth.admin(a, { username: "Yönetici", key: "A".repeat(43) }), code("NOT_ADMIN"));
   await admin(s.url, "role", { username: "yönetici", admin: true });
   assert.equal(await boss.auth.verify(), "ok");
   assert.equal(boss.auth.user().isAdmin, true);
@@ -168,13 +168,32 @@ test("panelden yönetim: yalnızca yönetici hesabı; şifre değiştirir, hesap
   await boss.auth.admin("remove", { username: "Eski Patron" });
   assert.equal((await admin(s.url, "import", v2)).added, 0, "silinen v2 hesabı yeniden gelmez");
 
-  // Davet kodunu yönetici kendi belirler ya da ürettirir; eskisi geçmez olur.
-  const before = (await boss.auth.admin("invite")).inviteCode;
+  // Kişiye özel, tek kullanımlık davet kodları
+  const { invites: [ali, veli] } = await boss.auth.admin("invite-create", { notes: ["Ali", "  Veli   Can "] });
+  assert.deepEqual([ali.note, veli.note], ["Ali", "Veli Can"]);
+  assert.notEqual(ali.code, veli.code);
+  await assert.rejects(join(openPanel(s.url).auth, "Sıradan", "ilk-sifre-1", { inviteCode: ali.code }), code("USERNAME_TAKEN"));
+  await join(openPanel(s.url).auth, "Ali", "ilk-sifre-1", { inviteCode: ali.code }); // başarısız deneme kodu yakmaz
+  await assert.rejects(join(openPanel(s.url).auth, "Ali İki", "ilk-sifre-1", { inviteCode: ali.code }), (e) => e.code === "BAD_INVITE" && /kullanılmış/.test(e.message));
+  const race = await Promise.allSettled(["Yarış Bir", "Yarış İki", "Yarış Üç"].map((n) => join(openPanel(s.url).auth, n, "ilk-sifre-1", { inviteCode: veli.code })));
+  assert.equal(race.filter((r) => r.status === "fulfilled").length, 1, "aynı anda tek kişi");
+  const list = (await boss.auth.admin("invites")).invites;
+  assert.equal(list.find((i) => i.code === ali.code).used_by, "Ali");
+  await assert.rejects(boss.auth.admin("invite-delete", { code: ali.code }), code("NO_INVITE"));
+  const spare = await newCode("Vazgeçilen");
+  await boss.auth.admin("invite-delete", { code: spare });
+  await assert.rejects(join(openPanel(s.url).auth, "Geç Gelen", "ilk-sifre-1", { inviteCode: spare }), code("BAD_INVITE"));
+  // Yayındaki 3.0 paneli: hep kullanılmamış, sahipsiz bir kod gösterir; elle yazılan kod da tek kişiliktir.
+  const named = await newCode("Ayrılmış");
+  const shown = (await boss.auth.admin("invite")).inviteCode;
+  assert.notEqual(shown, named);
+  assert.equal((await boss.auth.admin("invite")).inviteCode, shown);
+  await join(openPanel(s.url).auth, "Gösterilen", "ilk-sifre-1", { inviteCode: shown });
+  assert.notEqual((await boss.auth.admin("invite")).inviteCode, shown);
   await assert.rejects(boss.auth.admin("invite", { code: "a-b" }), code("BAD_CODE_FORMAT"));
   assert.equal((await boss.auth.admin("invite", { code: " dublaj-2027 " })).inviteCode, "DUBLAJ-2027");
-  await assert.rejects(openPanel(s.url).auth.register({ username: "Kodlu", password: "ilk-sifre-1", inviteCode: before, email: "", remember: true }), code("BAD_INVITE"));
-  await openPanel(s.url).auth.register({ username: "Kodlu", password: "ilk-sifre-1", inviteCode: "dublaj 2027", email: "", remember: true });
-  await boss.auth.admin("invite", { code: before });
+  await assert.rejects(boss.auth.admin("invite", { code: "DUBLAJ 2027" }), code("INVITE_EXISTS"));
+  await join(openPanel(s.url).auth, "Kodlu", "ilk-sifre-1", { inviteCode: "dublaj 2027" });
 
   await boss.auth.admin("role", { username: "Sıradan", admin: true });
   await other.auth.admin("role", { username: "Yönetici", admin: false });
@@ -229,10 +248,6 @@ test("yönetim: anahtarsız erişim yok; kapatılan hesap hemen düşer; kurtarm
   const list = await admin(s.url, "users");
   assert.ok(list.users.some((u) => u.username === "Naz"));
   assert.ok(!JSON.stringify(list).includes("hash"));
-  const rotated = await admin(s.url, "invite", { rotate: true });
-  assert.notEqual(rotated.inviteCode, invite);
-  await assert.rejects(join(openPanel(s.url).auth, "Eski Kod", "ilk-sifre-1"), code("BAD_INVITE"));
-  invite = rotated.inviteCode;
   await admin(s.url, "invite", { mode: "kapali" });
   await assert.rejects(join(openPanel(s.url).auth, "Kapali", "ilk-sifre-1"), code("REGISTRATION_CLOSED"));
   await admin(s.url, "invite", { mode: "davetli" });

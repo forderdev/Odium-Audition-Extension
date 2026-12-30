@@ -64,6 +64,18 @@ begin
   end if;
 end $$;
 
+-- Davet kodları tek kullanımlıktır: kayıt olunca used_at dolar ve kod bir daha geçmez.
+create table if not exists odium.invites (
+  code_key   text primary key,              -- tire, boşluk ve benzer harf farkı giderilmiş kod
+  code       text not null,
+  note       text not null default '',      -- kimin için verildiği
+  created_at bigint not null,
+  used_at    bigint,
+  used_by    text
+);
+delete from odium.settings where key = 'invite_code'; -- önceki sürümün herkese ortak kodu
+
+alter table odium.invites enable row level security;
 alter table odium.users enable row level security;
 alter table odium.sessions enable row level security;
 alter table odium.email_codes enable row level security;

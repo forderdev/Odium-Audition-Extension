@@ -101,7 +101,7 @@
     var needsInvite = !info || info.registration !== "acik";
     var form = UI.form({
       fields: [
-        needsInvite ? { name: "inviteCode", label: "Davet kodu", placeholder: "ODIUM-XXXX-XXXX", hint: "Stüdyo yöneticisinden iste." } : null,
+        needsInvite ? { name: "inviteCode", label: "Davet kodu", placeholder: "ODIUM-XXXX-XXXX", hint: "Sana özel. Stüdyo yöneticisinden iste." } : null,
         nameField({ hint: "Ekipte seni tanıdıkları ad.", check: nameProblem }),
         newPasswordField(),
         info && info.mail ? emailField() : null
@@ -115,7 +115,7 @@
         });
       }
     });
-    draw("register", "Hesap oluştur", "", [form.node, links([["Zaten hesabım var", function () { showLogin(); }], ["Eski kullanıcı adım vardı", function () { openHelp("ilk-giris"); }]])], form);
+    draw("register", "Hesap oluştur", "", [form.node, links([["Zaten hesabım var", function () { showLogin(); }], ["Eski hesabım vardı", function () { openHelp("ilk-giris"); }]])], form);
   }
 
   // İlk giriş: eski ya da yöneticinin verdiği geçici şifre yalnızca buraya kadar getirir.
