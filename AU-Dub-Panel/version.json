@@ -1,6 +1,6 @@
 {
-  "version": "2.0",
+  "version": "3.0",
   "setupUrl": "https://github.com/forderdev/Odium-Audition-Extension/releases/latest/download/OdiumAuditionPluginSetup.exe",
-  "notes": "Odium Audition Plugin 2.0: yeni tasarim; panel projeyi session'dan kendisi hatirlar (orijinalleri yeniden dizmek gerekmez); paket yalniz kullanilan sesleri alir ve cok buyukse onay ister; tek tikla mixdown + bolme; 488 replikte dakikalar yerine saniyeler.",
+  "notes": "Odium Audition Plugin 3.0: herkes kendi hesabini acar, sifresini kendi belirler ve sifirlar; takildigin yerde ne yapacagini panel yazar; daha sade adimlar; cokme ve donma duzeltmeleri.",
   "authUrl": "https://exmltmkvcltzvfodojuf.supabase.co/functions/v1/odium-hesap"
 }
