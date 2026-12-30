@@ -51,6 +51,19 @@ create table if not exists odium.settings (
 );
 insert into odium.settings (key, value) values ('registration', 'davetli') on conflict (key) do nothing;
 
+-- 3.0'ın ilk kurulumundan sonra eklenen sütunlar.
+--  is_admin : panelde "Kullanıcılar" ekranını görür
+--  claimable: v2'den gelen ve hiç kullanılmamış hesap; eski şifresi herkese açık olduğundan davet koduyla da alınabilir
+alter table odium.users add column if not exists is_admin integer not null default 0;
+do $$
+begin
+  if not exists (select 1 from information_schema.columns where table_schema = 'odium' and table_name = 'users' and column_name = 'claimable') then
+    alter table odium.users add column claimable integer not null default 0;
+    update odium.users set claimable = 1 where must_change = 1 and last_login_at is null;
+    insert into odium.settings (key, value) select 'v2:' || username_key, '1' from odium.users on conflict (key) do nothing;
+  end if;
+end $$;
+
 alter table odium.users enable row level security;
 alter table odium.sessions enable row level security;
 alter table odium.email_codes enable row level security;

@@ -137,6 +137,50 @@ test("yönetici hesabı yeniden oluşturur: eski şifre ve oturum düşer, kişi
   assert.equal((await openPanel(s.url).auth.login("Yepyeni", "gecici-1", true)).mustChange, true);
 });
 
+test("panelden yönetim: yalnızca yönetici hesabı; şifre değiştirir, hesap açar, kendi hesabına dokunamaz", async () => {
+  await clearLimits();
+  const boss = openPanel(s.url), other = openPanel(s.url);
+  await join(boss.auth, "Yönetici", "ilk-sifre-1");
+  await join(other.auth, "Sıradan", "ilk-sifre-1");
+  for (const a of ["users", "invite", "create", "disable", "remove", "role"]) await assert.rejects(other.auth.admin(a, { username: "Yönetici", key: "A".repeat(43) }), code("NOT_ADMIN"));
+  await admin(s.url, "role", { username: "yönetici", admin: true });
+  assert.equal(await boss.auth.verify(), "ok");
+  assert.equal(boss.auth.user().isAdmin, true);
+  assert.ok((await boss.auth.admin("users")).users.some((u) => u.username === "Yönetici" && u.is_admin === 1));
+  for (const a of ["import", "recovery"]) await assert.rejects(boss.auth.admin(a, { users: [], username: "Sıradan" }), code("BAD_ADMIN_KEY"));
+  for (const a of ["disable", "remove", "role"]) await assert.rejects(boss.auth.admin(a, { username: "YÖNETİCİ" }), code("OWN_ACCOUNT"));
+  await assert.rejects(boss.auth.adminSetPassword("yönetici", "gecici-12"), code("OWN_ACCOUNT"));
+
+  await boss.auth.adminSetPassword("Sıradan", "gecici-12");
+  assert.equal(await other.auth.verify(), "closed");
+  await assert.rejects(join(openPanel(s.url).auth, "Sıradan", "ele-gecir"), code("USERNAME_TAKEN"));
+  await other.auth.claim(await other.auth.login("Sıradan", "gecici-12", true), "Sıradan", "benim-sifrem", "", true);
+  await assert.rejects(boss.auth.adminSetPassword("Sıradan", "gecici-12", true), code("USERNAME_TAKEN"));
+  await boss.auth.adminSetPassword("Taze Kişi", "gecici-12", true);
+  await assert.rejects(join(openPanel(s.url).auth, "Taze Kişi", "ele-gecir"), code("USERNAME_TAKEN"));
+
+  // Eski şifresi herkese açık olan hesap yönetici olamaz; şifresi değiştirilince olabilir.
+  const v2 = { users: [{ username: "Eski Patron", key: deriveKey("Eski Patron", "eski-1234") }] };
+  await admin(s.url, "import", v2);
+  await assert.rejects(boss.auth.admin("role", { username: "Eski Patron", admin: true }), code("NOT_CLAIMED"));
+  await boss.auth.adminSetPassword("Eski Patron", "gecici-12");
+  await boss.auth.admin("role", { username: "Eski Patron", admin: true });
+  await boss.auth.admin("remove", { username: "Eski Patron" });
+  assert.equal((await admin(s.url, "import", v2)).added, 0, "silinen v2 hesabı yeniden gelmez");
+
+  // Davet kodunu yönetici kendi belirler ya da ürettirir; eskisi geçmez olur.
+  const before = (await boss.auth.admin("invite")).inviteCode;
+  await assert.rejects(boss.auth.admin("invite", { code: "a-b" }), code("BAD_CODE_FORMAT"));
+  assert.equal((await boss.auth.admin("invite", { code: " dublaj-2027 " })).inviteCode, "DUBLAJ-2027");
+  await assert.rejects(openPanel(s.url).auth.register({ username: "Kodlu", password: "ilk-sifre-1", inviteCode: before, email: "", remember: true }), code("BAD_INVITE"));
+  await openPanel(s.url).auth.register({ username: "Kodlu", password: "ilk-sifre-1", inviteCode: "dublaj 2027", email: "", remember: true });
+  await boss.auth.admin("invite", { code: before });
+
+  await boss.auth.admin("role", { username: "Sıradan", admin: true });
+  await other.auth.admin("role", { username: "Yönetici", admin: false });
+  await assert.rejects(boss.auth.admin("users"), code("NOT_ADMIN"));
+});
+
 test("hesap ayarları: şifre, e-posta ve kurtarma kodu mevcut şifreyi ister", async () => {
   const p = openPanel(s.url);
   await join(p.auth, "Berk", "ilk-sifre-1");

@@ -324,6 +324,7 @@ body[data-role="mixer"] #track-map .rec { display: none; }
 .menu button { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 44px; border-top: 1px solid var(--line); color: var(--text-2); transition: color var(--t-fast); }
 .menu li:first-child button { border-top: 0; }
 .menu button:hover { color: var(--accent); }
+.users-count { margin: 18px 0 4px; }
 .menu-side { min-width: 0; margin-left: 14px; font-family: var(--font-mono); font-size: 11.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Replik listesi */

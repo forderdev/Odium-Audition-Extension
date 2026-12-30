@@ -209,6 +209,15 @@
     }).then(function (data) { session.user.hasRecovery = true; writeStore(); return data; });
   }
 
+  /* ---------------- yönetici ---------------- */
+
+  function admin(action, body) { return call("POST", "/v1/admin/" + action, body || {}, session && session.token); }
+
+  // Geçici şifre: kişi bununla girince kendi kullanıcı adını ve şifresini belirler.
+  function adminSetPassword(username, password, onlyNew) {
+    return deriveKey(username, password).then(function (key) { return admin("create", { username: username, key: key, onlyNew: !!onlyNew }); });
+  }
+
   function logout() {
     var token = session && session.token;
     session = null;
@@ -243,6 +252,8 @@
     changePassword: changePassword,
     changeEmail: changeEmail,
     newRecoveryCode: newRecoveryCode,
+    admin: admin,
+    adminSetPassword: adminSetPassword,
     logout: logout
   };
 })(window);

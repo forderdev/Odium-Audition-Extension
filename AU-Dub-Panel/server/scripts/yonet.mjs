@@ -7,13 +7,14 @@ Kullanım: npm run yonet -- <komut> [değer]
 
   liste                    Bütün hesaplar
   davet                    Davet kodunu göster
-  davet-yenile             Yeni davet kodu üret (eskisi çalışmaz olur)
+  davet-yenile [kod]       Yeni davet kodu üret (eskisi çalışmaz olur)
   kayit davetli            Kayıt için davet kodu iste (varsayılan)
   kayit acik               Herkes kayıt olabilsin
   kayit kapali             Yeni kayıt alma
   olustur "<kullanıcı>"    Hesabı geçici şifreyle yeniden oluştur (yoksa aç). Kişi ilk girişte
                            kullanıcı adını ve şifresini kendi belirler
-  kurtar "<kullanıcı>"     Yeni kurtarma kodu üret (kodunu da e-postasını da kaybeden için)
+  kurtar "<kullanıcı>"     Yeni kurtarma kodu üret (kodunu kaybeden için)
+  yonetici "<kullanıcı>"   Panelde "Kullanıcılar" ekranını aç (yonetici-al geri alır)
   kapat "<kullanıcı>"      Hesabı kapat, açık oturumlarını düşür
   ac "<kullanıcı>"         Kapatılan hesabı aç
   sil "<kullanıcı>"        Hesabı kalıcı olarak sil
@@ -35,14 +36,14 @@ try {
       console.table(users.map((u) => ({
         Kullanıcı: u.username,
         Durum: u.disabled ? "kapalı" : u.must_change ? "ilk girişini bekliyor" : "etkin",
-        "E-posta": u.has_email ? "var" : "yok",
+        Yönetici: u.is_admin ? "evet" : "",
         Kayıt: date(u.created_at),
         "Son giriş": date(u.last_login_at)
       })));
       break;
     }
     case "davet": console.log("Davet kodu: " + (await call("invite")).inviteCode); break;
-    case "davet-yenile": console.log("Yeni davet kodu: " + (await call("invite", { rotate: true })).inviteCode); break;
+    case "davet-yenile": console.log("Yeni davet kodu: " + (await call("invite", value ? { code: value } : { rotate: true })).inviteCode); break;
     case "kayit": console.log("Kayıt modu: " + (await call("invite", { mode: value })).registration); break;
     case "olustur": {
       const password = readableCode(2, 5).toLowerCase();
@@ -56,6 +57,8 @@ try {
       console.log(r.username + " için kurtarma kodu: " + r.recoveryCode + "\nPanelde: Giriş bilgimi unuttum > Kurtarma koduyla.");
       break;
     }
+    case "yonetici": console.log("Yönetici yapıldı: " + (await call("role", { username: needUser(), admin: true })).username); break;
+    case "yonetici-al": console.log("Yöneticilik alındı: " + (await call("role", { username: needUser(), admin: false })).username); break;
     case "kapat": console.log("Kapatıldı: " + (await call("disable", { username: needUser(), disabled: true })).username); break;
     case "ac": console.log("Açıldı: " + (await call("disable", { username: needUser(), disabled: false })).username); break;
     case "sil": console.log("Silindi: " + (await call("remove", { username: needUser() })).username); break;

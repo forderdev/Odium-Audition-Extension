@@ -122,7 +122,7 @@ function findUser(env, username) {
 }
 
 function publicUser(user) {
-  return { username: user.username, email: user.email || "", hasRecovery: !!user.recovery_hash, createdAt: user.created_at };
+  return { username: user.username, email: user.email || "", hasRecovery: !!user.recovery_hash, isAdmin: !!user.is_admin, createdAt: user.created_at };
 }
 
 async function openSession(env, userId, ttl, scope) {
@@ -157,7 +157,7 @@ async function replaceCredentials(env, user, newKey, remember) {
   const recoveryCode = readableCode(4, 4);
   try {
     await env.DB.tx([
-      ["UPDATE odium.users SET username = $2, username_key = $3, email = $4, salt = $5, pass_hash = $6, recovery_hash = $7, must_change = 0, claim_until = NULL, last_login_at = $8 WHERE id = $1",
+      ["UPDATE odium.users SET username = $2, username_key = $3, email = $4, salt = $5, pass_hash = $6, recovery_hash = $7, must_change = 0, claimable = 0, claim_until = NULL, last_login_at = $8 WHERE id = $1",
         [user.id, user.username, usernameKey(user.username), user.email || null, salt, await passHash(env, salt, newKey), await codeHash(env, user.id, "recovery", recoveryCode), Date.now()]],
       ["DELETE FROM odium.sessions WHERE user_id = $1", [user.id]],
       ["DELETE FROM odium.email_codes WHERE user_id = $1", [user.id]]
@@ -199,7 +199,7 @@ async function register({ env, body, ip }) {
   let user = await findUser(env, username);
   if (user) {
     // Davet koduyla yalnızca hiç kullanılmamış (v2'den aktarılmış) hesap alınabilir.
-    if (user.disabled || !user.must_change || user.last_login_at) throw nameTaken();
+    if (user.disabled || !user.claimable) throw nameTaken();
     user.username = username;
     user.email = email;
   } else {
@@ -211,7 +211,7 @@ async function register({ env, body, ip }) {
     };
     // must_change = 1 ile açılır; şifre bir sonraki adımda yazılır. Araya hata girerse ad kilitli kalmaz.
     try {
-      await env.DB.run("INSERT INTO odium.users (id, username, username_key, salt, pass_hash, email, must_change, created_at) VALUES ($1, $2, $3, '-', '-', $4, 1, $5)", [user.id, user.username, usernameKey(user.username), email, user.created_at]);
+      await env.DB.run("INSERT INTO odium.users (id, username, username_key, salt, pass_hash, email, must_change, claimable, created_at) VALUES ($1, $2, $3, '-', '-', $4, 1, 1, $5)", [user.id, user.username, usernameKey(user.username), email, user.created_at]);
     } catch (e) {
       if (e && e.code === "23505") throw nameTaken(); // aynı ad o anda başkası tarafından alındı
       throw e;
@@ -234,9 +234,9 @@ async function login({ env, ctx, body, ip }) {
 
   if (user.must_change) {
     if (Date.now() > user.claim_until) {
-      throw new ApiError(403, "LEGACY_EXPIRED", user.last_login_at
-        ? "Geçici şifrenin süresi doldu. Yöneticiden yenisini iste."
-        : "Eski şifreyle geçiş süresi doldu. Aynı kullanıcı adıyla ve davet koduyla yeniden kayıt ol.");
+      throw new ApiError(403, "LEGACY_EXPIRED", user.claimable
+        ? "Eski şifreyle geçiş süresi doldu. Aynı kullanıcı adıyla ve davet koduyla yeniden kayıt ol."
+        : "Geçici şifrenin süresi doldu. Yöneticiden yenisini iste.");
     }
     return { ok: true, mustChange: true, token: await openSession(env, user.id, SETUP_TTL, "setup"), user: publicUser(user) };
   }
@@ -361,15 +361,30 @@ async function openWithEmailCode({ env, body, ip }) {
 
 /* ------------------------------ yönetim ------------------------------ */
 
-async function requireAdmin({ req, env, ip }) {
-  const given = /^Admin (.{20,200})$/.exec(req.headers.get("Authorization") || "");
-  if (given && sameHash(await sha256(given[1]), await sha256(env.ADMIN_KEY))) return;
+// Panelden, yönetici hesabının kendi oturumuyla yapılabilenler. Gerisi yalnızca kurulum anahtarıyla.
+const PANEL_ACTIONS = ["users", "invite", "create", "disable", "remove", "role"];
+
+// İstek kurulum anahtarıyla geldiyse null, panelden geldiyse yöneticinin kendisi döner.
+async function requireAdmin({ req, env, ip }, action) {
+  const header = req.headers.get("Authorization") || "";
+  if (header.startsWith("Bearer ") && PANEL_ACTIONS.includes(action)) {
+    const { user } = await requireSession(req, env);
+    if (!user.is_admin) throw new ApiError(403, "NOT_ADMIN", "Bu işlem yalnızca yöneticilere açık.");
+    return user;
+  }
+  const given = /^Admin (.{20,200})$/.exec(header);
+  if (given && sameHash(await sha256(given[1]), await sha256(env.ADMIN_KEY))) return null;
   await hit(env, "admin:" + ip, 10, HOUR);
   throw new ApiError(401, "BAD_ADMIN_KEY", "Yönetici anahtarı yanlış.");
 }
 
-async function adminTarget({ env, body }) {
+function notSelf(actor, user) {
+  if (actor && user && actor.id === user.id) throw new ApiError(400, "OWN_ACCOUNT", "Bunu kendi hesabında yapamazsın. Şifreni hesap menüsünden değiştirebilirsin.");
+}
+
+async function adminTarget({ env, body, actor }) {
   const user = await findUser(env, body.username);
+  notSelf(actor, user);
   if (!user) throw new ApiError(404, "NO_USER", "Kullanıcı bulunamadı: " + body.username);
   return user;
 }
@@ -377,7 +392,7 @@ async function adminTarget({ env, body }) {
 const admin = {
   async users({ env }) {
     const users = await env.DB.all(
-      "SELECT username, email IS NOT NULL AS has_email, must_change, disabled, created_at, last_login_at FROM odium.users ORDER BY username_key", []);
+      "SELECT username, email IS NOT NULL AS has_email, must_change, is_admin, disabled, created_at, last_login_at FROM odium.users ORDER BY username_key", []);
     return { ok: true, users };
   },
   async invite({ env, body }) {
@@ -385,7 +400,11 @@ const admin = {
       if (!["davetli", "acik", "kapali"].includes(body.mode)) throw new ApiError(400, "BAD_REQUEST", "Kayıt modu davetli, acik ya da kapali olabilir.");
       await setSetting(env, "registration", body.mode);
     }
-    if (body.rotate || !(await setting(env, "invite_code", ""))) await setSetting(env, "invite_code", "ODIUM-" + readableCode(2, 4));
+    if (body.code) {
+      const code = String(body.code).normalize("NFKC").trim().toUpperCase();
+      if (!/^[A-Z0-9][A-Z0-9 -]{4,38}[A-Z0-9]$/.test(code) || normalizeCode(code).length < 6) throw new ApiError(400, "BAD_CODE_FORMAT", "Davet kodu en az 6 karakter olmalı; İngilizce harf, rakam ve tire kullanabilirsin.");
+      await setSetting(env, "invite_code", code);
+    } else if (body.rotate || !(await setting(env, "invite_code", ""))) await setSetting(env, "invite_code", "ODIUM-" + readableCode(2, 4));
     return { ok: true, inviteCode: await setting(env, "invite_code", ""), registration: await setting(env, "registration", "davetli") };
   },
   async recovery(c) {
@@ -395,15 +414,17 @@ const admin = {
     return { ok: true, username: user.username, recoveryCode };
   },
   // Hesabı geçici şifreyle yeniden oluşturur (yoksa açar). Kişi ilk girişte adını ve şifresini kendi belirler.
-  async create({ env, body }) {
+  async create({ env, body, actor }) {
     const username = cleanName(body.username);
     const salt = toBase64Url(randomBytes(16));
     const hash = await passHash(env, salt, requireKey(body.key, "key"));
     const until = Date.now() + TEMP_PASSWORD_WINDOW;
     const old = await findUser(env, username);
+    notSelf(actor, old);
+    if (old && body.onlyNew) throw nameTaken();
     if (old) {
       await env.DB.tx([
-        ["UPDATE odium.users SET salt = $2, pass_hash = $3, recovery_hash = NULL, must_change = 1, claim_until = $4, disabled = 0 WHERE id = $1", [old.id, salt, hash, until]],
+        ["UPDATE odium.users SET salt = $2, pass_hash = $3, recovery_hash = NULL, must_change = 1, claimable = 0, claim_until = $4, disabled = 0 WHERE id = $1", [old.id, salt, hash, until]],
         ["DELETE FROM odium.sessions WHERE user_id = $1", [old.id]],
         ["DELETE FROM odium.email_codes WHERE user_id = $1", [old.id]]
       ]);
@@ -412,6 +433,14 @@ const admin = {
         [crypto.randomUUID(), username, usernameKey(username), salt, hash, until, Date.now()]);
     }
     return { ok: true, username: old ? old.username : username, created: !old };
+  },
+  async role(c) {
+    const user = await adminTarget(c);
+    const on = c.body.admin ? 1 : 0;
+    // v2 şifreleri herkese açık git geçmişinde: o şifreyle duran hesap yönetici olamaz.
+    if (on && user.claimable) throw new ApiError(400, "NOT_CLAIMED", "Bu kişi henüz kendi şifresini belirlemedi. Önce şifresini değiştir ya da ilk girişini bekle.");
+    await c.env.DB.run("UPDATE odium.users SET is_admin = $2 WHERE id = $1", [user.id, on]);
+    return { ok: true, username: user.username, admin: !!on };
   },
   async disable(c) {
     const user = await adminTarget(c);
@@ -434,8 +463,10 @@ const admin = {
     for (const u of list) {
       const name = String(u.username || "").normalize("NFKC").trim();
       if (!usernameKey(name) || name.length > 64) continue;
+      // Bir kez aktarılan ad yeniden gelmez: kişi adını değiştirdiyse ya da hesap silindiyse eskisi dirilmesin.
+      if (!(await env.DB.run("INSERT INTO odium.settings (key, value) VALUES ($1, '1') ON CONFLICT (key) DO NOTHING", ["v2:" + usernameKey(name)]))) continue;
       const salt = toBase64Url(randomBytes(16));
-      const r = await env.DB.run("INSERT INTO odium.users (id, username, username_key, salt, pass_hash, must_change, claim_until, created_at) VALUES ($1, $2, $3, $4, $5, 1, $6, $7) ON CONFLICT(username_key) DO NOTHING", [crypto.randomUUID(), name, usernameKey(name), salt, await passHash(env, salt, requireKey(u.key, "key")), Date.now() + LEGACY_CLAIM_WINDOW, Date.now()]);
+      const r = await env.DB.run("INSERT INTO odium.users (id, username, username_key, salt, pass_hash, must_change, claimable, claim_until, created_at) VALUES ($1, $2, $3, $4, $5, 1, 1, $6, $7) ON CONFLICT(username_key) DO NOTHING", [crypto.randomUUID(), name, usernameKey(name), salt, await passHash(env, salt, requireKey(u.key, "key")), Date.now() + LEGACY_CLAIM_WINDOW, Date.now()]);
       added += r;
     }
     return { ok: true, added, skipped: list.length - added };
@@ -475,7 +506,7 @@ async function handle(req, env, ctx) {
   // IP'nin kendisi saklanmaz, yalnızca deneme sayacı için karması kullanılır.
   const ip = (await hmac(env.PEPPER, "ip|" + clientIp(req))).slice(0, 22);
   const c = { req, env, ctx, ip, body: {} };
-  if (isAdmin) await requireAdmin(c);
+  if (isAdmin) c.actor = await requireAdmin(c, name);
   if (req.method === "POST") {
     const text = await req.text();
     if (text.length > MAX_BODY) throw new ApiError(413, "TOO_LARGE", "İstek çok büyük.");

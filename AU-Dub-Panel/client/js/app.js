@@ -1397,12 +1397,131 @@
     });
   }
 
+  /* ---------------- yönetici: kullanıcılar ---------------- */
+
+  function menuItem(label, side, act) {
+    var b = el("button", { type: "button", onclick: function () { act(b); } }, [el("span", { text: label }), el("span", { class: "menu-side", text: side || "" })]);
+    return el("li", {}, [b]);
+  }
+  function userState(u) {
+    if (u.disabled) return "kapalı";
+    if (u.must_change) return "ilk girişi bekleniyor";
+    if (u.is_admin) return "yönetici";
+    return u.last_login_at ? "son giriş " + new Date(u.last_login_at).toLocaleDateString("tr-TR") : "";
+  }
+  function newTempPassword() {
+    var set = "abcdefghjkmnpqrstuvwxyz23456789", bytes = window.crypto.getRandomValues(new Uint8Array(10)), out = "";
+    for (var i = 0; i < bytes.length; i++) out += (i === 5 ? "-" : "") + set.charAt(bytes[i] % set.length);
+    return out;
+  }
+
+  function openInvite(current, done) {
+    var view = accountForm("Davet kodu", "Yeni kayıt olacak kişi bu kodu yazar. Kodu değiştirince eskisi geçersiz olur; var olan hesaplar etkilenmez.", {
+      fields: [{ name: "code", label: "Yeni kod", value: "ODIUM-" + newTempPassword().slice(0, 5).toUpperCase(), hint: "Hazır geleni kullan ya da kendin yaz.", check: function (v) {
+        return /^[A-Za-z0-9][A-Za-z0-9 -]{4,38}[A-Za-z0-9]$/.test(v.trim()) && v.replace(/[^A-Za-z0-9]/g, "").length >= 6 ? "" : "En az 6 karakter; İngilizce harf, rakam ve tire.";
+      } }],
+      button: "Kodu değiştir", busy: "Kaydediliyor",
+      submit: function (v) {
+        return Auth.admin("invite", { code: v.code }).then(function (r) {
+          done();
+          UI.clear(view.body);
+          view.body.appendChild(el("p", { class: "sheet-note", text: "Yeni davet kodu hazır. Eskisi artık geçmez." }));
+          view.body.appendChild(Gate.recoveryCard(r.inviteCode));
+          view.body.appendChild(el("button", { class: "btn btn-primary block", type: "button", text: "Tamam", onclick: view.sheet.close }));
+        });
+      }
+    });
+    view.body.insertBefore(Gate.recoveryCard(current), view.body.children[1]);
+  }
+
+  // user yoksa yeni hesap açar.
+  function openSetPassword(user, done) {
+    var view = accountForm(user ? user.username + ": yeni şifre" : "Kullanıcı ekle", "Kişi bu şifreyle girince panel ona kendi kullanıcı adını ve şifresini belirletir." + (user ? " Şimdiki şifresi ve açık oturumları geçersiz olur." : ""), {
+      fields: [
+        user ? null : { name: "username", label: "Kullanıcı adı", check: Gate.nameProblem },
+        { name: "password", label: "Geçici şifre", value: newTempPassword(), hint: "İstersen değiştir. 14 gün geçerli.", check: function (v, all) { return Gate.passwordProblem(v, { username: user ? user.username : all.username }); } }
+      ].filter(Boolean),
+      button: user ? "Şifresini değiştir" : "Hesabı aç", busy: "Kaydediliyor",
+      submit: function (v) {
+        return Auth.adminSetPassword(user ? user.username : v.username, v.password, !user).then(function (r) {
+          done();
+          UI.clear(view.body);
+          view.body.appendChild(el("p", { class: "sheet-note", text: "Hazır. Bunu " + r.username + " kişisine gönder; şifre bir daha gösterilmez." }));
+          view.body.appendChild(Gate.recoveryCard(v.password, "Şifreyi kopyala"));
+          view.body.appendChild(el("button", { class: "btn btn-primary block", type: "button", text: "Tamam", onclick: view.sheet.close }));
+        });
+      }
+    });
+  }
+
+  function openUser(user, done) {
+    var error = el("div", { class: "form-error", role: "alert" });
+    // Sunucuya giden tek dokunuşluk işlem; bitince liste yenilenir.
+    function run(action, body) {
+      return function (b) {
+        b.disabled = true;
+        error.textContent = "";
+        body.username = user.username;
+        Auth.admin(action, body).then(function () { sheet.close(); done(); }, function (e) {
+          b.disabled = false;
+          error.textContent = e.message;
+          if (e.code === "SESSION_EXPIRED" || e.code === "ACCOUNT_DISABLED") verifySession();
+        });
+      };
+    }
+    function twice(action, body) {
+      var go = run(action, body);
+      return function (b) {
+        if (b.getAttribute("data-sure")) { go(b); return; }
+        b.setAttribute("data-sure", "1");
+        b.lastChild.textContent = "emin misin? bir daha bas";
+      };
+    }
+    var sheet = UI.sheet({ title: user.username, body: [
+      el("p", { class: "sheet-note", text: userState(user) }),
+      el("ul", { class: "menu" }, [
+        menuItem("Şifresini değiştir", "", function () { sheet.close(); openSetPassword(user, done); }),
+        user.is_admin ? menuItem("Yöneticiliği al", "", twice("role", { admin: false })) : menuItem("Yönetici yap", "", twice("role", { admin: true })),
+        user.disabled ? menuItem("Hesabı aç", "", run("disable", { disabled: false })) : menuItem("Hesabı kapat", "", twice("disable", { disabled: true })),
+        menuItem("Hesabı sil", "", twice("remove", {}))
+      ]),
+      error
+    ] });
+  }
+
+  function openUsers() {
+    var body = el("div"), me = Auth.usernameKey(Auth.user().username);
+    var sheet = UI.sheet({ title: "Kullanıcılar", full: true, body: [body] });
+    function load() {
+      if (!body.firstChild) body.appendChild(el("p", { class: "sheet-note", text: "Yükleniyor…" }));
+      Promise.all([Auth.admin("users"), Auth.admin("invite")]).then(function (r) {
+        UI.clear(body);
+        body.appendChild(el("ul", { class: "menu" }, [
+          menuItem("Kullanıcı ekle", "", function () { openSetPassword(null, load); }),
+          menuItem("Davet kodu", r[1].inviteCode, function () { openInvite(r[1].inviteCode, load); })
+        ]));
+        body.appendChild(el("p", { class: "sheet-note users-count", text: r[0].users.length + " kullanıcı" }));
+        body.appendChild(el("ul", { class: "menu" }, r[0].users.map(function (u) {
+          var own = Auth.usernameKey(u.username) === me;
+          return menuItem(u.username, own ? "sen" : userState(u), function () { if (own) sheet.close(); else openUser(u, load); });
+        })));
+      }, function (e) {
+        UI.clear(body);
+        body.appendChild(el("p", { class: "sheet-note", text: e.message }));
+        body.appendChild(el("button", { class: "btn block", type: "button", text: "Yeniden dene", onclick: function () { UI.clear(body); load(); } }));
+        if (e.code === "SESSION_EXPIRED" || e.code === "ACCOUNT_DISABLED" || e.code === "NOT_ADMIN") verifySession();
+      });
+    }
+    load();
+  }
+
   $("accountBtn").addEventListener("click", function () {
-    var user = Auth.user();
+    var user = Auth.user(), info = Gate.serverInfo();
     if (!user) return;
     var sheet = UI.sheet({ title: user.username, body: [el("ul", { class: "menu" }, [
       ["Şifremi değiştir", "", openPassword],
-      ["E-posta adresim", user.email || "eklenmemiş", openEmail],
+      user.isAdmin ? ["Kullanıcılar", "yönetici", openUsers] : null,
+      (info && info.mail) || user.email ? ["E-posta adresim", user.email || "eklenmemiş", openEmail] : null,
       ["Yeni kurtarma kodu al", user.hasRecovery ? "" : "henüz yok", openRecovery],
       ["Güncelleme var mı bak", "sürüm " + CURRENT_VERSION, function (b) {
         b.lastChild.textContent = "bakılıyor";
@@ -1416,10 +1535,7 @@
         $("app").hidden = true;
         Gate.open();
       }]
-    ].filter(Boolean).map(function (m) {
-      var b = el("button", { type: "button", onclick: function () { m[2](b); } }, [el("span", { text: m[0] }), el("span", { class: "menu-side", text: m[1] })]);
-      return el("li", {}, [b]);
-    }))] });
+    ].filter(Boolean).map(function (m) { return menuItem(m[0], m[1], m[2]); }))] });
   });
 
   /* ================================================================== */

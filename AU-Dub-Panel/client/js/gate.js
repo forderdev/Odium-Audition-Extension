@@ -104,7 +104,7 @@
         needsInvite ? { name: "inviteCode", label: "Davet kodu", placeholder: "ODIUM-XXXX-XXXX", hint: "Stüdyo yöneticisinden iste." } : null,
         nameField({ hint: "Ekipte seni tanıdıkları ad.", check: nameProblem }),
         newPasswordField(),
-        emailField()
+        info && info.mail ? emailField() : null
       ].filter(Boolean),
       extra: [rememberBox()],
       button: "Hesabımı oluştur", busy: "Hesap oluşturuluyor…", errorHelp: errorHelp,
@@ -126,7 +126,7 @@
         { name: "password", label: "Yeni şifren", type: "password", autocomplete: "new-password", hint: "En az " + MIN_PASSWORD + " karakter. Eski şifren artık geçmez.", check: function (value, all) {
           return value === oldPassword ? "Eski şifreni kullanamazsın." : passwordProblem(value, all);
         } },
-        setup.user.email ? null : emailField()
+        info && info.mail && !setup.user.email ? emailField() : null
       ].filter(Boolean),
       button: "Kaydet", busy: "Kaydediliyor…", errorHelp: errorHelp,
       submit: function (v) {
@@ -169,10 +169,10 @@
     draw("code", "E-postana bak", "Bu bilgiye bağlı bir hesap varsa kullanıcı adın ve kodun birkaç dakika içinde gelir. Şifreni hatırlıyorsan kodsuz giriş yapabilirsin.", [form.node, links([["Yeniden gönder", function () { showForgot(true); }], ["Girişe dön", function () { showLogin(); }]])], form);
   }
 
-  function recoveryCard(code) {
+  function recoveryCard(code, label) {
     var button = el("button", { class: "btn", type: "button", onclick: function () {
       button.lastChild.textContent = UI.copy(code) ? "Kopyalandı" : "Kopyalanamadı, elle yaz";
-    } }, [UI.icon("copy"), el("span", { text: "Kodu kopyala" })]);
+    } }, [UI.icon("copy"), el("span", { text: label || "Kodu kopyala" })]);
     return el("div", { class: "code-card" }, [el("div", { class: "code", text: code }), button]);
   }
 
@@ -215,6 +215,7 @@
   global.OdiumGate = {
     MIN_PASSWORD: MIN_PASSWORD,
     passwordProblem: passwordProblem,
+    nameProblem: nameProblem,
     recoveryCard: recoveryCard,
     serverInfo: function () { return info; },
     isOpen: function () { return !root.hidden; },
